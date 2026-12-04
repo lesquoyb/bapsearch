@@ -44,10 +44,14 @@ type Config struct {
 	Sources int
 	// FetchDeadline bounds the whole reading batch, from its first fetch.
 	FetchDeadline time.Duration
-	// WaitForAllEngines starts reading only once every engine answered.
-	// The default (false) reads the top results of the first answers at
-	// once, and the newcomers as other engines reorder the list.
-	WaitForAllEngines bool
+	// ReadStart is when reading starts: ReadMajority (default), ReadFirst
+	// or ReadAll. Once started, the newcomers of each later answer are read
+	// too, as engines reorder the list.
+	ReadStart string
+	// Engines and EngineWeights (unlisted: 1) are the engines searched and
+	// their weight in the fusion, for ReadMajority.
+	Engines       []string
+	EngineWeights map[string]float64
 	// Instruction is the scoring instruction passages are sized for
 	// (empty: the query alone).
 	Instruction string
@@ -162,9 +166,10 @@ func (e *Engine) Search(ctx context.Context, run Emitter, in SearchInput, sessio
 		ranking: ranking, started: map[string]bool{}}
 	defer r.stopFetching()
 
+	gate := newStartGate(e.cfg.ReadStart, e.cfg.Engines, e.cfg.EngineWeights)
 	outcome, err := e.search.Search(ctx, search.Query{Text: in.Query, Language: in.Language}, func(u search.Update) {
 		run.Emit(EventResultsRaw, ResultsRaw{Engine: u.Engine, Results: u.Results})
-		if !e.cfg.WaitForAllEngines {
+		if gate.answer(u.Engine) {
 			r.readTop(ctx, u.Results, sources)
 		}
 	})

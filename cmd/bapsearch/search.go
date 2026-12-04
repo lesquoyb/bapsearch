@@ -58,13 +58,15 @@ func buildEngine(cfg config.Config) (*engine.Engine, *fetch.Fetcher, error) {
 	fetcher := fetch.New(nil)
 	provider := search.NewSearXNG(cfg.Search.SearXNGURL, cfg.Search.Engines, nil).WithWeights(cfg.Search.Weights)
 	e := engine.New(provider, fetcher, extractor, sizer, engine.Config{
-		Sources:           cfg.Read.Sources,
-		FetchDeadline:     cfg.Read.Deadline.Duration,
-		WaitForAllEngines: cfg.Read.WaitForAllEngines,
-		Instruction:       cfg.Rank.Instruction,
-		Cheap:             cheap,
-		Refine:            refine,
-		RefineDeadline:    cfg.Rank.Deadline.Duration,
+		Sources:        cfg.Read.Sources,
+		FetchDeadline:  cfg.Read.Deadline.Duration,
+		ReadStart:      cfg.Read.Start,
+		Engines:        cfg.Search.Engines,
+		EngineWeights:  cfg.Search.Weights,
+		Instruction:    cfg.Rank.Instruction,
+		Cheap:          cheap,
+		Refine:         refine,
+		RefineDeadline: cfg.Rank.Deadline.Duration,
 	})
 	return e, fetcher, nil
 }

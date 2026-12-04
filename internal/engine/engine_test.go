@@ -135,7 +135,7 @@ func newEngine(provider search.Provider, scorer llm.Scorer, cfg Config) *Engine 
 func TestReadingStartsBeforeSlowEngines(t *testing.T) {
 	server := pages(t)
 	provider := fakeProvider{first: []string{server.URL + "/a"}, second: []string{server.URL + "/b"}, delay: 300 * time.Millisecond}
-	e := newEngine(provider, wordScorer{}, Config{Sources: 5, FetchDeadline: 5 * time.Second})
+	e := newEngine(provider, wordScorer{}, Config{Sources: 5, FetchDeadline: 5 * time.Second, ReadStart: ReadFirst})
 	rec := &recorder{}
 	if err := e.Search(context.Background(), rec, SearchInput{Query: "hauteur tour eiffel"}, fetch.New(nil).NewSession()); err != nil {
 		t.Fatal(err)
@@ -164,16 +164,16 @@ func TestReadingStartsBeforeSlowEngines(t *testing.T) {
 	}
 }
 
-func TestWaitForAllEngines(t *testing.T) {
+func TestReadAll(t *testing.T) {
 	server := pages(t)
 	provider := fakeProvider{first: []string{server.URL + "/a"}, second: []string{server.URL + "/b"}, delay: 100 * time.Millisecond}
-	e := newEngine(provider, wordScorer{}, Config{Sources: 5, FetchDeadline: 5 * time.Second, WaitForAllEngines: true})
+	e := newEngine(provider, wordScorer{}, Config{Sources: 5, FetchDeadline: 5 * time.Second, ReadStart: ReadAll})
 	rec := &recorder{}
 	if err := e.Search(context.Background(), rec, SearchInput{Query: "q"}, fetch.New(nil).NewSession()); err != nil {
 		t.Fatal(err)
 	}
 	if fetched, done := rec.index(EventPageFetched), rec.index(EventResultsDone); fetched < done {
-		t.Fatalf("with WaitForAllEngines, reading starts after results.done (fetched at %d, done at %d)", fetched, done)
+		t.Fatalf("with ReadAll, reading starts after results.done (fetched at %d, done at %d)", fetched, done)
 	}
 }
 
@@ -346,5 +346,52 @@ func TestRankingWithoutRefine(t *testing.T) {
 	}
 	if rec.index(EventPassagesScored) >= 0 {
 		t.Fatal("no refining ranker: no passages.scored")
+	}
+}
+
+func TestStartGate(t *testing.T) {
+	engines := []string{"strong", "other", "weak1", "weak2"}
+	weights := map[string]float64{"weak1": 0.5, "weak2": 0.5}
+	ok := func(name string) search.EngineReport { return search.EngineReport{Engine: name} }
+	failed := func(name string) search.EngineReport { return search.EngineReport{Engine: name, Error: "captcha"} }
+
+	g := newStartGate(ReadMajority, engines, weights)
+	if g.answer(ok("weak1")) {
+		t.Fatal("a weak engine alone must not start reading (0.5 vs 2.5 waiting)")
+	}
+	if g.answer(ok("weak2")) {
+		t.Fatal("two weak engines (1) still weigh less than the two strong ones (2)")
+	}
+	if !g.answer(ok("strong")) {
+		t.Fatal("2 answered vs 1 waiting: reading starts")
+	}
+	if !g.answer(failed("other")) {
+		t.Fatal("once open, the gate stays open")
+	}
+
+	g = newStartGate(ReadMajority, engines, weights)
+	g.answer(failed("strong"))
+	g.answer(failed("other"))
+	if !g.answer(ok("weak1")) {
+		t.Fatal("when the strong engines failed, the weak ones decide: 0.5 answered vs 0.5 waiting opens")
+	}
+}
+
+func TestReadMajorityWaitsForWeightyEngines(t *testing.T) {
+	server := pages(t)
+	provider := fakeProvider{first: []string{server.URL + "/a"}, second: []string{server.URL + "/b"}, delay: 200 * time.Millisecond}
+	e := newEngine(provider, wordScorer{}, Config{Sources: 5, FetchDeadline: 5 * time.Second, ReadStart: ReadMajority,
+		Engines: []string{"fast", "slow"}, EngineWeights: map[string]float64{"fast": 0.5}})
+	rec := &recorder{}
+	if err := e.Search(context.Background(), rec, SearchInput{Query: "q"}, fetch.New(nil).NewSession()); err != nil {
+		t.Fatal(err)
+	}
+	raws := rec.all(EventResultsRaw)
+	fetched := rec.all(EventPageFetched)
+	if len(raws) != 2 || len(fetched) == 0 {
+		t.Fatalf("raw %d, fetched %d", len(raws), len(fetched))
+	}
+	if fetched[0].at.Before(raws[1].at) {
+		t.Fatal("the light engine alone must not start reading")
 	}
 }

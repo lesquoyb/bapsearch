@@ -59,9 +59,10 @@ type ReadConfig struct {
 	// Extractor picks the content extractor: trafilatura (default),
 	// trafilatura-fallback, trafilatura-recall or readability.
 	Extractor string `toml:"extractor"`
-	// WaitForAllEngines starts reading only once every engine answered,
-	// instead of reading the first engines' top results at once.
-	WaitForAllEngines bool `toml:"wait_for_all_engines"`
+	// Start is when reading starts: "majority" (default: once the engines
+	// that answered weigh at least as much as those still searching), "first"
+	// (the first engine's top results at once) or "all" (every engine).
+	Start string `toml:"start"`
 }
 
 // RankConfig is how passages are ordered: a model-free ranker orders every
@@ -164,6 +165,7 @@ func Defaults() Config {
 			Sources:   8,
 			Deadline:  Duration{4 * time.Second},
 			Extractor: "trafilatura",
+			Start:     "majority",
 		},
 		Rank: RankConfig{
 			Cheap:    "bm25",
@@ -304,6 +306,11 @@ func (c Config) Validate() error {
 	}
 	if c.Read.Sources <= 0 {
 		problems = append(problems, "read.sources must be positive")
+	}
+	switch c.Read.Start {
+	case "majority", "first", "all":
+	default:
+		problems = append(problems, fmt.Sprintf("read.start %q is not one of majority, first, all", c.Read.Start))
 	}
 	if c.Read.Deadline.Duration <= 0 {
 		problems = append(problems, "read.deadline must be positive (e.g. \"4s\")")

@@ -35,6 +35,10 @@ bing = 0.5
 sources = 8
 deadline = "4s"
 extractor = "trafilatura"     # trafilatura-recall: +1 page in 73 kept, more noise
+# Reading starts once the engines that answered weigh at least as much as
+# those still searching ("majority"), so a fast engine known for off-topic
+# pages cannot pick the first pages alone; "first" or "all" otherwise.
+start = "majority"
 
 # How passages are ordered: BM25 orders every passage as pages arrive, then
 # the decision model (or the generator as a yes/no judge) rescores the best

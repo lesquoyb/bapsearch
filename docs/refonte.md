@@ -458,10 +458,10 @@ Livré (testé contre faux serveurs, `-race`, puis mesuré sur corpus réel) :
   requête (comptée) − surcoût fixe de la paire (mesuré). Vérifié contre le
   vrai reranker : exact au token près (483 passe, 484 est refusé).
 - **Moteur de recherche** (`internal/engine`) : une recherche de bout en
-  bout, sans LLM, en *run* événementiel. La lecture commence **dès le premier
-  moteur** : le top N de chaque liste fusionnée est téléchargé pendant que
-  les autres moteurs répondent encore (option `wait_for_all_engines` pour
-  attendre). Chaque page est extraite puis découpée dès son arrivée ; le
+  bout, sans LLM, en *run* événementiel. La lecture commence **avant la fin
+  de la recherche** : le top N de chaque liste fusionnée est téléchargé
+  pendant que les autres moteurs répondent encore (`read.start`, voir bloc 2
+  pour le moment exact). Chaque page est extraite puis découpée dès son arrivée ; le
   budget des passages est calculé en arrière-plan pendant la recherche.
   Événements : `results.raw`, `results.done`, `page.fetched`, `page.failed`,
   `page.extracted`, `page.unreadable`, `passages.ready`, `passages.failed`,
@@ -643,3 +643,13 @@ remontaient des pages hors sujet (« Quelle est mon IP ») dans le top 8 à
 poids égal. Des poids génériques (moitié pour les faibles) font aussi bien que
 des poids mesurés : pas de surapprentissage sur le jeu d'évaluation, et
 retenu par défaut. BM25 sur titre + extrait n'ajoute rien à la pondération.
+- **Début de la lecture** (`read.start`) : vu en vrai sur « Quelle est la
+  capitale de l'Australie ? » — le premier moteur à répondre (rapide mais
+  faible) renvoyait des pages vietnamiennes hors sujet, aussitôt
+  téléchargées, découpées et classées. Désormais **`majority`** (défaut) :
+  la lecture commence quand les moteurs qui ont répondu pèsent au moins
+  autant que ceux qui cherchent encore (un moteur en échec ne compte ni d'un
+  côté ni de l'autre) ; `first` (ancien comportement) et `all` restent
+  possibles. Coût : quelques centaines de ms avant la première page (google
+  cse p50 0,3 s, yandex 0,8 s), contre des téléchargements et des passages
+  parasites. Choix ouvert.
