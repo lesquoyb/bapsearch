@@ -567,11 +567,11 @@ de chaque question, 240 pages, `data/eval-corpus`, non versionné) :
 4. **Wikipedia / Wikidata** demandent une URL de contact (politique de leur
    API) : `SEARXNG_CONTACT_URL` est à renseigner par l'utilisateur, je n'ai
    rien mis de personnel. Les ajouter aux moteurs une fois renseignée.
-5. **Sans scorer (niveau 0)**, les passages n'ont pas encore de taille : le
-   budget vient du reranker. Options : budget dérivé du contexte du
-   générateur (contexte ÷ nombre de sources, chaque source a sa part), ou
-   sections naturelles découpées seulement au-delà du contexte entier. Le
-   moteur le dit aujourd'hui par `passages.failed`.
+5. **Sans scorer (niveau 0)** : fait au bloc 2 avec la première option —
+   passages taillés pour le générateur, contexte ÷ `read.sources` (chaque
+   page lue a sa part), comptés par son `/tokenize`. L'autre option (sections
+   naturelles, coupées seulement au-delà du contexte entier) reste possible
+   si la mesure de la réponse (bloc 4) la justifie.
 
 
 ### Bloc 2 — classement : en cours
@@ -616,6 +616,20 @@ Livré (testé, `-race`) :
   renvoient souvent des pages hors sujet sont entendus moitié moins (défaut :
   mwmbl, fynd et bing à 0,5). Une liste de moteurs propre à la config part
   sans poids ; ses poids remplacent ceux par défaut.
+- **Début de la lecture** (`read.start`) : vu en vrai sur « Quelle est la
+  capitale de l'Australie ? » — le premier moteur à répondre (rapide mais
+  faible) renvoyait des pages vietnamiennes hors sujet, aussitôt
+  téléchargées, découpées et classées. Désormais **`majority`** (défaut) :
+  la lecture commence quand les moteurs qui ont répondu pèsent au moins
+  autant que ceux qui cherchent encore (un moteur en échec ne compte ni d'un
+  côté ni de l'autre) ; `first` (ancien comportement) et `all` restent
+  possibles. Coût : quelques centaines de ms avant la première page (google
+  cse p50 0,3 s, yandex 0,8 s), contre des téléchargements et des passages
+  parasites. Choix ouvert.
+- **Niveau 0 (pas de scorer)** : les passages sont taillés pour le
+  générateur (`passages.ContextShare` : contexte ÷ `read.sources`, comptage
+  par son `/tokenize`) et classés par BM25 seul ; `serve` calcule ce budget
+  au démarrage (`warmed_up`) pour que la première recherche ne l'attende pas.
 
 **Mesures** — corpus top 20 (`data/eval-corpus-20` : 625 résultats, 80 %
 téléchargés ; échéance 3 s → 76 %, 5 s → 79 %, cohérent avec le premier
@@ -643,13 +657,44 @@ remontaient des pages hors sujet (« Quelle est mon IP ») dans le top 8 à
 poids égal. Des poids génériques (moitié pour les faibles) font aussi bien que
 des poids mesurés : pas de surapprentissage sur le jeu d'évaluation, et
 retenu par défaut. BM25 sur titre + extrait n'ajoute rien à la pondération.
-- **Début de la lecture** (`read.start`) : vu en vrai sur « Quelle est la
-  capitale de l'Australie ? » — le premier moteur à répondre (rapide mais
-  faible) renvoyait des pages vietnamiennes hors sujet, aussitôt
-  téléchargées, découpées et classées. Désormais **`majority`** (défaut) :
-  la lecture commence quand les moteurs qui ont répondu pèsent au moins
-  autant que ceux qui cherchent encore (un moteur en échec ne compte ni d'un
-  côté ni de l'autre) ; `first` (ancien comportement) et `all` restent
-  possibles. Coût : quelques centaines de ms avant la première page (google
-  cse p50 0,3 s, yandex 0,8 s), contre des téléchargements et des passages
-  parasites. Choix ouvert.
+
+*Quels passages en tête* (`eval rank`, corpus top 8 : 28 questions, 1 744
+passages taillés pour le reranker, **zéro erreur de taille** ; 24 questions
+ont un passage-réponse — pour les 4 autres, ni la recherche ni la lecture ne
+l'ont trouvé ; « temps » = temps de calcul du reranker FP16 pour les passages
+qu'il note, mesuré passage par passage sur ce CPU) :
+
+| méthode | hit@1 | hit@3 | hit@10 | MRR | temps p50 | temps p90 |
+|---|---|---|---|---|---|---|
+| ordre de recherche | 7/24 | 14/24 | 21/24 | 0,48 | 0 | 0 |
+| **BM25** | 12/24 | 20/24 | 24/24 | 0,69 | 0 | 0 |
+| bm25-trunc5 (racinisation par troncature) | 14/24 | 20/24 | 23/24 | 0,73 | 0 | 10 ms |
+| bm25-trunc4 | 13/24 | 20/24 | 23/24 | 0,70 | 0 | 10 ms |
+| rerank sur tous les passages | 22/24 | 24/24 | 24/24 | 0,94 | 41,5 s | 1 min 44 |
+| RRF(BM25, rerank) | 22/24 | 22/24 | 24/24 | 0,94 | 41,5 s | 1 min 44 |
+| BM25 → rerank des 5 premiers | 19/24 | 21/24 | 24/24 | 0,85 | 4,0 s | 5,6 s |
+| BM25 → rerank des 10 premiers | 21/24 | 23/24 | 24/24 | 0,92 | 8,8 s | 11,9 s |
+| **BM25 → rerank des 20 premiers** | 22/24 | 23/24 | 24/24 | **0,95** | 16,8 s | 24,5 s |
+| BM25 → rerank des 40 premiers | 22/24 | 24/24 | 24/24 | 0,95 | 28,8 s | 44,4 s |
+
+Lecture :
+
+- **BM25 seul, gratuit, fait déjà beaucoup** : MRR 0,48 → 0,69, le
+  passage-réponse est dans les 3 premiers pour 20 questions sur 24 (14 dans
+  l'ordre de recherche), dans les 10 premiers pour toutes. Le niveau 0 n'est
+  pas un mode dégradé inutilisable.
+- **La racinisation par troncature ne vaut pas sa complexité** : +2 hit@1
+  pour trunc5, mais elle fait reculer le passage-réponse d'une question
+  multi-sauts (coupe du monde 2018 : 8e → 21e). `cheap = "bm25"` reste le
+  défaut, les variantes restent disponibles.
+- **La cascade tient ses promesses** : le reranker sur les 20 premiers de
+  BM25 fait aussi bien que sur tout (0,95 contre 0,94 : BM25 ne perd jamais le
+  passage-réponse au-delà du 20e ici) pour 40 % du temps ; sur les 10
+  premiers, 0,92 en ~9 s ; sur les 5 premiers, 0,85 en ~4 s. RRF(BM25,
+  rerank) n'apporte rien : quand le reranker a noté, il suffit.
+- **Le coût fixe la borne** : ~0,8 s par passage (FP16, ~350 tokens/s, passage
+  p50 236 tokens). Dans le moteur, l'affinage commence dès la première page
+  et dure jusqu'à `rank.deadline` après la dernière : avec la lecture à 4 s
+  et `rank.deadline` à 2 s, il dispose d'environ 5 s, soit **les 5 à 6
+  premiers passages en FP16**, MRR ≈ 0,85. Les versions quantifiées du
+  reranker (mesure en cours) et le juge (idem) déplacent ce point.
