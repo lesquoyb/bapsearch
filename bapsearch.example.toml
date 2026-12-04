@@ -12,12 +12,12 @@ data_dir = "data"
 # contrib/searxng/settings.yml:
 #   docker run -d --name bapsearch-searxng -p 127.0.0.1:8888:8080 \
 #     -v ./contrib/searxng/settings.yml:/etc/searxng/settings.yml:ro \
-#     -e SEARXNG_SECRET=$(openssl rand -hex 32) searxng/searxng
+#     -e SEARXNG_SECRET=$(openssl rand -hex 32) searxng/searxng:2026.12.3-44427d4a8
 # Each engine is queried on its own, in parallel: results show as soon as one
 # answers. Measure them from your network with `bapsearch eval engines`.
 [search]
 searxng_url = "http://localhost:8888"
-engines = ["duckduckgo", "google", "brave", "startpage", "wikipedia"]
+engines = ["google cse", "yandex", "mwmbl", "fynd", "bing"]   # measured; varies by network
 language = "auto"
 
 # The model that writes (answers, reformulations). Required.

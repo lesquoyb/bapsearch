@@ -104,11 +104,12 @@ func Defaults() Config {
 	}
 }
 
-// DefaultEngines are SearXNG's own default general web engines. To be
-// replaced by the measured set once `bapsearch eval engines` gives a
-// reliable one (docs/refonte.md § 18).
+// DefaultEngines are the engines that answered best in the block 1
+// measurement (SearXNG 2026.12.3, docs/refonte.md § 18): together they left
+// no question without results, first results in 300 ms (median). Which
+// engines work depends on the network: run `bapsearch eval engines`.
 func DefaultEngines() []string {
-	return []string{"duckduckgo", "google", "brave", "startpage", "wikipedia"}
+	return []string{"google cse", "yandex", "mwmbl", "fynd", "bing"}
 }
 
 // envOverrides is the complete list of environment variables honoured, so

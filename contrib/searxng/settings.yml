@@ -17,6 +17,17 @@ search:
   autocomplete: ""
   formats:
     - json
+  # A timeout must not take an engine out of the next queries: bapsearch
+  # never waits for it anyway. Engines that answer with a captcha or an
+  # access denial stay suspended (suspended_times defaults), so that a
+  # blocked engine is not hammered and the IP's reputation not worsened.
+  ban_time_on_fail: 0
+  max_ban_time_on_fail: 0
+
+general:
+  # Wikipedia and Wikidata require a contact URL (their API policy); set
+  # SEARXNG_CONTACT_URL in the environment to enable them.
+  contact_url: false
 
 outgoing:
   # Each engine gets its own request from bapsearch, so this is the per-engine
