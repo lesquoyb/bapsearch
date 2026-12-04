@@ -16,6 +16,7 @@ import (
 type SearXNG struct {
 	base    string
 	engines []string
+	weights map[string]float64
 	http    *http.Client
 }
 
@@ -30,6 +31,14 @@ func NewSearXNG(baseURL string, engines []string, httpClient *http.Client) *Sear
 		}}
 	}
 	return &SearXNG{base: strings.TrimRight(baseURL, "/"), engines: engines, http: httpClient}
+}
+
+// WithWeights weighs each engine's votes in the fusion (unlisted engines
+// weigh 1): an engine known to return off-topic pages can be heard less
+// without being dropped.
+func (s *SearXNG) WithWeights(weights map[string]float64) *SearXNG {
+	s.weights = weights
+	return s
 }
 
 // Engines returns the engines queried.
@@ -58,7 +67,7 @@ func (s *SearXNG) Search(ctx context.Context, q Query, onUpdate func(Update)) (O
 		}(engine)
 	}
 
-	f := newFuser()
+	f := newFuser(s.weights)
 	var outcome Outcome
 	pending := map[string]bool{}
 	for _, engine := range s.engines {

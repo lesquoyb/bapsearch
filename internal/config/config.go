@@ -43,6 +43,10 @@ type SearchConfig struct {
 	Engines []string `toml:"engines"`
 	// Language sent to SearXNG: "auto" lets it detect, or a code like "fr".
 	Language string `toml:"language"`
+	// Weights scale each engine's votes in the fusion (unlisted: 1), e.g.
+	// from `bapsearch eval engines`; 0 keeps an engine's results only after
+	// every other engine's.
+	Weights map[string]float64 `toml:"weights"`
 }
 
 // ReadConfig is how result pages are read.
@@ -269,6 +273,14 @@ func (c Config) Validate() error {
 			problems = append(problems, fmt.Sprintf("search.engines lists %q twice", engine))
 		}
 		seenEngines[engine] = true
+	}
+	for engine, weight := range c.Search.Weights {
+		if !seenEngines[engine] {
+			problems = append(problems, fmt.Sprintf("search.weights names %q, which is not in search.engines", engine))
+		}
+		if weight < 0 {
+			problems = append(problems, fmt.Sprintf("search.weights: %q must not be negative", engine))
+		}
 	}
 	if c.Read.Sources <= 0 {
 		problems = append(problems, "read.sources must be positive")

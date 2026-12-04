@@ -50,7 +50,8 @@ func buildEngine(cfg config.Config) (*engine.Engine, *fetch.Fetcher, error) {
 		refine = rank.Judge{Model: openai.NewGenerator(cfg.Models.Generator, nil)}
 	}
 	fetcher := fetch.New(nil)
-	e := engine.New(search.NewSearXNG(cfg.Search.SearXNGURL, cfg.Search.Engines, nil), fetcher, extractor, scorer, engine.Config{
+	provider := search.NewSearXNG(cfg.Search.SearXNGURL, cfg.Search.Engines, nil).WithWeights(cfg.Search.Weights)
+	e := engine.New(provider, fetcher, extractor, scorer, engine.Config{
 		Sources:           cfg.Read.Sources,
 		FetchDeadline:     cfg.Read.Deadline.Duration,
 		WaitForAllEngines: cfg.Read.WaitForAllEngines,

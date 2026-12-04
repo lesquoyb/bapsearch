@@ -172,3 +172,29 @@ func engineNames(updates []Update) []string {
 	}
 	return names
 }
+
+func TestWeightedFusion(t *testing.T) {
+	list := func(urls ...string) []Result {
+		var out []Result
+		for _, u := range urls {
+			out = append(out, Result{URL: u, Title: u})
+		}
+		return out
+	}
+	// Unweighted, the weak engine's first result ties the strong one's and
+	// wins on first-seen order; weighted, the strong engine leads.
+	for _, c := range []struct {
+		weights map[string]float64
+		first   string
+	}{
+		{nil, "https://junk.example/"},
+		{map[string]float64{"weak": 0.2}, "https://good.example/"},
+	} {
+		f := newFuser(c.weights)
+		f.add("weak", list("https://junk.example/"))
+		f.add("strong", list("https://good.example/"))
+		if got := f.snapshot()[0].URL; got != c.first {
+			t.Fatalf("weights %v: first = %s, want %s", c.weights, got, c.first)
+		}
+	}
+}

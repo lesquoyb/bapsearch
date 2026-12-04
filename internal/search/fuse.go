@@ -13,11 +13,22 @@ const rrfK = 60
 
 // fuser merges ranked lists from several engines.
 type fuser struct {
-	byKey map[string]*Result
-	order []string // first-seen order, for stable ties
+	byKey   map[string]*Result
+	order   []string // first-seen order, for stable ties
+	weights map[string]float64
 }
 
-func newFuser() *fuser { return &fuser{byKey: map[string]*Result{}} }
+func newFuser(weights map[string]float64) *fuser {
+	return &fuser{byKey: map[string]*Result{}, weights: weights}
+}
+
+// weight is an engine's weight in the fusion (1 unless configured).
+func (f *fuser) weight(engine string) float64 {
+	if w, ok := f.weights[engine]; ok {
+		return w
+	}
+	return 1
+}
 
 // add merges one engine's ranked list.
 func (f *fuser) add(engine string, list []Result) {
@@ -59,7 +70,7 @@ func (f *fuser) add(engine string, list []Result) {
 		if _, counted := existing.Ranks[engine]; !counted {
 			existing.Ranks[engine] = rank
 			existing.Engines = append(existing.Engines, engine)
-			existing.Score += 1.0 / float64(rrfK+rank)
+			existing.Score += f.weight(engine) / float64(rrfK+rank)
 		}
 	}
 }
