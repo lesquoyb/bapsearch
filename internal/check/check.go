@@ -16,6 +16,7 @@ import (
 
 	"github.com/lesquoyb/bapsearch/internal/config"
 	"github.com/lesquoyb/bapsearch/internal/llm"
+	"github.com/lesquoyb/bapsearch/internal/rank"
 )
 
 // Level of a check line.
@@ -73,7 +74,51 @@ func Run(ctx context.Context, cfg config.Config, generator llm.Generator, scorer
 		report.add(Info, "scorer", "%s model=%q", cfg.Models.Scorer.BaseURL, cfg.Models.Scorer.Model)
 		checkScorer(ctx, report, scorer)
 	}
+	refine := cfg.Rank.RefineModel(cfg.Models.Scorer)
+	report.add(Info, "ranking", "%s, refined by %s within %s of the last page", cfg.Rank.Cheap, refine, cfg.Rank.Deadline.Duration)
+	if refine == "judge" {
+		judge, ok := generator.(llm.Judge)
+		if !ok {
+			report.add(Fail, "judge", "this generator cannot judge (no yes/no support)")
+		} else {
+			checkJudge(ctx, report, judge)
+		}
+	}
 	return report
+}
+
+// checkJudge asks the generator the scorer cases as yes/no questions.
+func checkJudge(ctx context.Context, report *Report, judge llm.Judge) {
+	for index, c := range scorerCases {
+		name := fmt.Sprintf("judge #%d", index+1)
+		start := time.Now()
+		var yes [2]llm.Judgement
+		failed := false
+		for i, doc := range []string{c.irrelevant, c.relevant} {
+			judgement, err := judge.Judge(ctx, []llm.Message{
+				{Role: "system", Content: rank.JudgePrompt},
+				{Role: "user", Content: rank.JudgeQuestion(c.query, doc)},
+			})
+			if err != nil {
+				report.add(Fail, name, "%v", err)
+				failed = true
+				break
+			}
+			yes[i] = judgement
+		}
+		if failed {
+			continue
+		}
+		if !yes[0].FromLogprobs || !yes[1].FromLogprobs {
+			report.add(Warn, name, "the server gives no token probabilities (logprobs): judgements are all-or-nothing (answers %q, %q)",
+				yes[0].Answer, yes[1].Answer)
+		}
+		if yes[1].Yes <= yes[0].Yes {
+			report.add(Fail, name, "P(yes) relevant %.3f <= irrelevant %.3f: this model cannot judge relevance", yes[1].Yes, yes[0].Yes)
+			continue
+		}
+		report.add(OK, name, "P(yes) relevant %.3f > irrelevant %.3f in %s", yes[1].Yes, yes[0].Yes, round(time.Since(start)))
+	}
 }
 
 // thinkingHint is the remedy shown whenever the generator reasons.

@@ -106,7 +106,7 @@ func (r Judge) Score(ctx context.Context, need string, docs []string) ([]float64
 			defer func() { <-slots }()
 			judgement, err := r.Model.Judge(ctx, []llm.Message{
 				{Role: "system", Content: prompt},
-				{Role: "user", Content: judgeQuestion(need, doc)},
+				{Role: "user", Content: JudgeQuestion(need, doc)},
 			})
 			scores[i], errs[i] = judgement.Yes, err
 		}(i, doc)
@@ -120,7 +120,8 @@ func (r Judge) Score(ctx context.Context, need string, docs []string) ([]float64
 	return scores, nil
 }
 
-func judgeQuestion(need, doc string) string {
+// JudgeQuestion is the user message asking whether doc answers need.
+func JudgeQuestion(need, doc string) string {
 	var b strings.Builder
 	b.WriteString("Question: ")
 	b.WriteString(need)
