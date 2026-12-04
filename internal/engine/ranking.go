@@ -184,9 +184,9 @@ func (r *ranker) refineLoop() {
 	}
 }
 
-// finish waits for the refining ranker (at most the deadline from now) and
-// publishes the final ranking.
-func (r *ranker) finish() {
+// finish waits for the refining ranker (at most the deadline from now),
+// publishes the final ranking and returns it.
+func (r *ranker) finish() PassagesRanked {
 	r.mu.Lock()
 	r.settled = true
 	r.mu.Unlock()
@@ -201,6 +201,7 @@ func (r *ranker) finish() {
 	ranked := r.snapshot(true)
 	r.mu.Unlock()
 	r.run.Emit(EventPassagesRanked, ranked)
+	return ranked
 }
 
 // snapshot is the current order: refined passages first (by the refining

@@ -395,3 +395,27 @@ func TestReadMajorityWaitsForWeightyEngines(t *testing.T) {
 		t.Fatal("the light engine alone must not start reading")
 	}
 }
+
+func TestReadAndRankPage(t *testing.T) {
+	server := pages(t)
+	var calls int32
+	e := newEngine(fakeProvider{}, wordScorer{}, Config{Sources: 3, FetchDeadline: time.Second,
+		Refine: slowRanker{delay: time.Millisecond, calls: &calls, mu: &sync.Mutex{}}, RefineDeadline: time.Second})
+	doc, err := e.ReadPage(context.Background(), fetch.New(nil).NewSession(), server.URL+"/a", "fr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc.URL != server.URL+"/a" || !strings.Contains(doc.Text(), "Gustave Eiffel") || strings.Contains(doc.Text(), "Mentions légales") {
+		t.Fatalf("doc = %+v", doc)
+	}
+	ranked, final, err := e.RankPage(context.Background(), doc, "qui a conçu la tour")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ranked) == 0 || !strings.Contains(ranked[0].Body, "Gustave") || ranked[0].By != "slow" || !final.Final {
+		t.Fatalf("ranked = %+v", ranked)
+	}
+	if _, err := e.ReadPage(context.Background(), fetch.New(nil).NewSession(), server.URL+"/blocked", ""); err == nil {
+		t.Fatal("a blocked page must be an error")
+	}
+}

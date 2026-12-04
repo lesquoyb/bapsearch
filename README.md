@@ -66,6 +66,7 @@ All commands take `-config path` (default: `$BAPSEARCH_CONFIG`, else
 |---|---|
 | `GET /healthz` | Liveness. |
 | `POST /api/search` | Start a search (`{"query": "…", "language": "fr"}`); answers `202` with the run id and its event stream. |
+| `/mcp` | MCP server (Streamable HTTP): tools `search` (ranked passages of the pages read, with URLs), `read_page` (a page's main content) and `find_passages` (a page's passages ranked for a question). |
 | `GET /api/runs/{id}/events` | Server-sent events of a run. Resumes after `Last-Event-ID` (or `?after=N`) without loss or duplicates; answers `204` once the run is over and fully delivered. |
 | `POST /api/runs/{id}/cancel` | Cancel a running run (`202`, or `409` if it is not running). |
 
@@ -79,6 +80,16 @@ engine answered) and `results.done`; per page `page.fetched` or
 `pages.done`; then the passage ranking: `passages.ranked` (BM25, after each
 page), `passages.scored` (the decision model's scores, head first) and a
 final `passages.ranked`.
+
+## Use from Claude Code (MCP)
+
+```sh
+claude mcp add --transport http bapsearch http://localhost:8080/mcp
+```
+
+`search` runs a full search (journaled like any other run: `bapsearch
+timeline <run_id>`) and returns the passages the decision model verified,
+best first, or one per page read without one; `limit` asks for more.
 
 ## Development
 

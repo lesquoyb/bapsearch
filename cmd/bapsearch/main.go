@@ -25,6 +25,7 @@ import (
 	"github.com/lesquoyb/bapsearch/internal/events"
 	"github.com/lesquoyb/bapsearch/internal/llm"
 	"github.com/lesquoyb/bapsearch/internal/llm/openai"
+	"github.com/lesquoyb/bapsearch/internal/mcpserver"
 	"github.com/lesquoyb/bapsearch/internal/runs"
 	"github.com/lesquoyb/bapsearch/internal/store"
 	"github.com/lesquoyb/bapsearch/internal/timeline"
@@ -149,7 +150,13 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
-	server.EnableSearch(searchStarter(manager, searchEngine, fetcher, cfg.Search.Language))
+	start := searchStarter(manager, searchEngine, fetcher, cfg.Search.Language)
+	server.EnableSearch(start)
+	// MCP clients (Claude Code: claude mcp add --transport http bapsearch
+	// http://host:port/mcp) get the same searches, journaled like the UI's.
+	server.Mux().Handle("/mcp", mcpserver.Handler(mcpserver.New(mcpserver.Deps{
+		Engine: searchEngine, Fetcher: fetcher, Start: start, Bus: bus, Cancel: manager.Cancel, Sources: cfg.Read.Sources,
+	}, version)))
 
 	// Cancelling baseCtx ends every request context, which closes open SSE
 	// streams at shutdown instead of waiting for them.
