@@ -573,3 +573,42 @@ de chaque question, 240 pages, `data/eval-corpus`, non versionné) :
    sections naturelles découpées seulement au-delà du contexte entier. Le
    moteur le dit aujourd'hui par `passages.failed`.
 
+
+### Bloc 2 — classement : en cours
+
+Livré (testé, `-race`) :
+
+- **Classeurs** (`internal/rank`), une seule interface pour toutes les
+  façons d'ordonner des passages (ou des résultats) :
+  - **BM25 en mémoire**, sur les seuls passages du run (pas d'index
+    persistant) : minuscules, accents repliés (« Été » = « ete »), élisions
+    françaises (l', d') écartées ; variante **bm25-truncN** (mots coupés à N
+    lettres, racinisation sans dictionnaire, toutes langues) ;
+  - **rerank** : le modèle de décision (`/rerank`) ;
+  - **juge** : le générateur répond oui/non, score = masse de probabilité
+    de « oui » contre « non » dans les logprobs du premier token (température
+    0, un seul token ; sans logprobs, oui = 1, non = 0, et `check` prévient).
+- **Classement en deux étages dans le moteur**, progressif : BM25 ordonne
+  tous les passages après chaque page (`passages.ranked`) ; le modèle
+  d'affinage note ensuite les meilleurs passages pas encore notés, autant à
+  la fois que le serveur a de slots (`passages.scored`), **tête d'abord**,
+  jusqu'à ce que tout soit noté ou que `rank.deadline` soit écoulé après la
+  dernière page ; le `passages.ranked` final met la tête affinée devant et
+  dit combien de passages n'ont pas été atteints. Un modèle en panne laisse
+  l'ordre BM25 (`rank.failed`). Aucune taille : la seule borne est le temps,
+  comme pour la lecture.
+- **Config `[rank]`** : `cheap` (bm25, bm25-truncN), `refine` (rerank par
+  défaut avec un scorer, judge, none), `deadline`, `instruction`.
+- **`check`** vérifie le juge quand `refine = "judge"` (logprobs présents,
+  passage pertinent devant l'autre, FR et EN).
+- **`eval rank`** : mêmes passages pour toutes les méthodes (taillés pour le
+  scorer), rang du premier passage-réponse (hit@k, MRR) et temps de scoring
+  pour l'ordre de recherche, les variantes BM25, rerank et juge sur tout ou
+  sur la tête BM25 de plusieurs tailles (cascade), et leur RRF. Les scores
+  coûteux et les découpages sont **mis en cache** dans le dossier du corpus :
+  une comparaison se relance gratuitement.
+- **`eval results`** : quelles pages lire ? Ordres de la liste complète des
+  résultats (titre + extrait) : ordre des moteurs, BM25, rerank, RRF avec
+  l'ordre des moteurs, fusions pondérées par moteur ; compte les pages qui
+  contiennent la réponse parmi les `read.sources` lues. `eval corpus`
+  enregistre désormais la liste complète des résultats (`results.jsonl`).

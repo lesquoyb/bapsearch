@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -187,6 +188,8 @@ func evalRank(args []string) error {
 	heads := flags.String("heads", "5,10,20,40", "head sizes a costly ranker refines")
 	rerank := flags.String("rerank", "full", "decision model: full (every passage and heads), heads, off")
 	judge := flags.String("judge", "off", "generator yes/no: heads, full, off")
+	rerankLabel := flags.String("rerank-label", "rerank", "name of the decision model in the table and the score cache (one per model)")
+	judgeLabel := flags.String("judge-label", "", "name of the judge in the table and the score cache (default: judge:<served model>)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -227,9 +230,9 @@ func evalRank(args []string) error {
 		}
 		setup.Heads = append(setup.Heads, n)
 	}
-	label := "rerank"
+	label := *rerankLabel
 	if *instruction != "" {
-		label = "rerank+instruction"
+		label += "+instruction"
 	}
 	if mode := *rerank; mode != "off" {
 		setup.Costly = append(setup.Costly, eval.Costly{Ranker: rank.Rerank{Scorer: scorer, Instruction: *instruction, Label: label}, Full: mode == "full"})
@@ -241,7 +244,7 @@ func evalRank(args []string) error {
 			return fmt.Errorf("judge: %w", err)
 		}
 		setup.Costly = append(setup.Costly, eval.Costly{
-			Ranker: rank.Judge{Model: generator, Label: "judge:" + info.Model},
+			Ranker: rank.Judge{Model: generator, Label: cmp.Or(*judgeLabel, "judge:"+info.Model)},
 			Full:   mode == "full",
 		})
 	}
@@ -260,6 +263,8 @@ func evalResults(args []string) error {
 	extractorName := flags.String("extractor", "trafilatura", "extractor (decides which pages hold the answer)")
 	cheapList := flags.String("cheap", "bm25,bm25-trunc5", "model-free rankers")
 	withRerank := flags.Bool("rerank", true, "also rank titles and snippets with the decision model")
+	rerankLabel := flags.String("rerank-label", "rerank", "name of the decision model in the table and the score cache")
+	fusionList := flags.String("fusions", "", `engine weightings to compare, e.g. "top2=google cse:1,yandex:1;quality=google cse:0.97,yandex:0.93,mwmbl:0.33"`)
 	sources := flags.Int("sources", 0, "pages read per question (default: read.sources)")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -296,11 +301,31 @@ func evalResults(args []string) error {
 		rankers = append(rankers, ranker)
 	}
 	if *withRerank && cfg.Models.Scorer.Enabled() {
-		rankers = append(rankers, rank.Rerank{Scorer: openai.NewScorer(cfg.Models.Scorer, nil), Instruction: cfg.Rank.Instruction})
+		rankers = append(rankers, rank.Rerank{Scorer: openai.NewScorer(cfg.Models.Scorer, nil), Instruction: cfg.Rank.Instruction, Label: *rerankLabel})
+	}
+	var fusions []eval.Fusion
+	for _, spec := range strings.Split(*fusionList, ";") {
+		if strings.TrimSpace(spec) == "" {
+			continue
+		}
+		name, weights, ok := strings.Cut(spec, "=")
+		if !ok {
+			return fmt.Errorf("bad fusion %q (want name=engine:weight,...)", spec)
+		}
+		fusion := eval.Fusion{Name: "fusion " + strings.TrimSpace(name), Weights: map[string]float64{}}
+		for _, pair := range strings.Split(weights, ",") {
+			engine, weight, ok := strings.Cut(pair, ":")
+			value, err := strconv.ParseFloat(strings.TrimSpace(weight), 64)
+			if !ok || err != nil {
+				return fmt.Errorf("bad engine weight %q", pair)
+			}
+			fusion.Weights[strings.TrimSpace(engine)] = value
+		}
+		fusions = append(fusions, fusion)
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
-	study, err := eval.MeasureResultOrders(ctx, *dir, pages, results, questions, extractor, rankers, *sources, os.Stdout)
+	study, err := eval.MeasureResultOrders(ctx, *dir, pages, results, questions, extractor, rankers, fusions, *sources, os.Stdout)
 	if study != nil {
 		study.Print(os.Stdout)
 	}

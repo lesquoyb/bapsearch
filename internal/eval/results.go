@@ -37,12 +37,31 @@ type ResultStudy struct {
 	Orders  []*ResultOrder
 }
 
+// Fusion is a variant of the engines' fusion: reciprocal rank fusion with a
+// weight per engine (missing engines weigh 0).
+type Fusion struct {
+	Name    string
+	Weights map[string]float64
+}
+
+// fuse orders a fused list again with per-engine weights, from each
+// result's rank in each engine.
+func (f Fusion) fuse(list []search.Result) []int {
+	scores := make([]float64, len(list))
+	for i, result := range list {
+		for engine, r := range result.Ranks {
+			scores[i] += f.Weights[engine] / float64(60+r)
+		}
+	}
+	return rank.Order(scores)
+}
+
 // MeasureResultOrders compares orders of each question's full result list
 // (title + snippet only, before any page is read): which pages would be read
 // with Sources reads. A result is an answer page when its fetched page's
 // extracted text holds the expected answer.
 func MeasureResultOrders(ctx context.Context, dir string, pages []CorpusPage, results map[string][]search.Result,
-	questions []Question, extractor extract.Extractor, rankers []rank.Ranker, sources int, progress io.Writer) (*ResultStudy, error) {
+	questions []Question, extractor extract.Extractor, rankers []rank.Ranker, fusions []Fusion, sources int, progress io.Writer) (*ResultStudy, error) {
 	cache, err := openScoreCache(filepath.Join(dir, "scores.jsonl"))
 	if err != nil {
 		return nil, err
@@ -121,6 +140,9 @@ func MeasureResultOrders(ctx context.Context, dir string, pages []CorpusPage, re
 			identity[i] = i
 		}
 		line := []string{fmt.Sprintf("%-28s %3d results", q.ID, len(list)), record(order("search order"), identity, 0)}
+		for _, fusion := range fusions {
+			line = append(line, record(order(fusion.Name), fusion.fuse(list), 0))
+		}
 		for _, ranker := range rankers {
 			var scores []float64
 			var took time.Duration
