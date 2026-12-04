@@ -1,0 +1,203 @@
+// Command bapsearch is a self-hosted search engine that answers with cited
+// sources.
+//
+//	bapsearch [serve] [-config bapsearch.toml]   run the server
+//	bapsearch check   [-config bapsearch.toml]   verify the model servers
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/lesquoyb/bapsearch/internal/api"
+	"github.com/lesquoyb/bapsearch/internal/check"
+	"github.com/lesquoyb/bapsearch/internal/config"
+	"github.com/lesquoyb/bapsearch/internal/events"
+	"github.com/lesquoyb/bapsearch/internal/llm"
+	"github.com/lesquoyb/bapsearch/internal/llm/openai"
+	"github.com/lesquoyb/bapsearch/internal/runs"
+	"github.com/lesquoyb/bapsearch/internal/store"
+	"github.com/lesquoyb/bapsearch/internal/timeline"
+)
+
+// version is set at build time with -ldflags "-X main.version=…".
+var version = "dev"
+
+func main() {
+	args := os.Args[1:]
+	command := "serve"
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		command, args = args[0], args[1:]
+	}
+
+	var err error
+	switch command {
+	case "serve":
+		err = serve(args)
+	case "check":
+		err = runCheck(args)
+	case "timeline":
+		err = runTimeline(args)
+	case "version":
+		fmt.Println(version)
+	case "help", "-h", "--help":
+		usage()
+	default:
+		usage()
+		err = fmt.Errorf("unknown command %q", command)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "bapsearch:", err)
+		os.Exit(1)
+	}
+}
+
+func usage() {
+	fmt.Fprintf(os.Stderr, `usage:
+  bapsearch [serve] [-config path]   run the server
+  bapsearch check   [-config path]   verify the model servers
+  bapsearch timeline [-config path] <run-id>   latency of each step of a run
+  bapsearch version
+
+The configuration file defaults to bapsearch.toml (or $BAPSEARCH_CONFIG).
+Environment overrides: %s
+`, strings.Join(config.EnvVars(), ", "))
+}
+
+func loadConfig(name string, args []string) (config.Config, error) {
+	cfg, _, err := loadConfigArgs(name, args)
+	return cfg, err
+}
+
+// loadConfigArgs parses the -config flag and returns the remaining arguments.
+func loadConfigArgs(name string, args []string) (config.Config, []string, error) {
+	flags := flag.NewFlagSet(name, flag.ContinueOnError)
+	defaultPath := os.Getenv("BAPSEARCH_CONFIG")
+	if defaultPath == "" {
+		defaultPath = "bapsearch.toml"
+	}
+	path := flags.String("config", defaultPath, "configuration file")
+	if err := flags.Parse(args); err != nil {
+		return config.Config{}, nil, err
+	}
+	cfg, err := config.Load(*path)
+	return cfg, flags.Args(), err
+}
+
+func runTimeline(args []string) error {
+	cfg, rest, err := loadConfigArgs("timeline", args)
+	if err != nil {
+		return err
+	}
+	if len(rest) != 1 {
+		return errors.New("usage: bapsearch timeline [-config path] <run-id>")
+	}
+	st, err := store.Open(cfg.Server.DataDir)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	list, found, err := st.Events(context.Background(), rest[0], 0)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("unknown run %q", rest[0])
+	}
+	timeline.Build(list).Print(os.Stdout)
+	return nil
+}
+
+func serve(args []string) error {
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	cfg, err := loadConfig("serve", args)
+	if err != nil {
+		return err
+	}
+
+	st, err := store.Open(cfg.Server.DataDir)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	if count, err := st.InterruptRunning(context.Background(), time.Now()); err != nil {
+		return err
+	} else if count > 0 {
+		logger.Warn("interrupted_runs_closed", "count", count)
+	}
+
+	bus := events.NewBus(st, logger)
+	manager := runs.NewManager(bus, st, logger)
+	server := api.New(bus, manager, logger)
+
+	// Cancelling baseCtx ends every request context, which closes open SSE
+	// streams at shutdown instead of waiting for them.
+	baseCtx, cancelBase := context.WithCancel(context.Background())
+	defer cancelBase()
+	httpServer := &http.Server{
+		Addr:              cfg.Server.Addr,
+		Handler:           server.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return baseCtx },
+	}
+
+	stop, cancelStop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancelStop()
+	serveErr := make(chan error, 1)
+	go func() {
+		logger.Info("listening", "addr", cfg.Server.Addr, "version", version,
+			"generator", cfg.Models.Generator.BaseURL, "scorer", cfg.Models.Scorer.BaseURL)
+		serveErr <- httpServer.ListenAndServe()
+	}()
+
+	select {
+	case err := <-serveErr:
+		if !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+	case <-stop.Done():
+		logger.Info("shutting_down")
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := manager.Shutdown(shutdownCtx); err != nil {
+		logger.Error("runs_shutdown", "error", err)
+	}
+	cancelBase()
+	return httpServer.Shutdown(shutdownCtx)
+}
+
+func runCheck(args []string) error {
+	cfg, err := loadConfig("check", args)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	// Generous: the server may have to load the model first.
+	ctx, cancelTimeout := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancelTimeout()
+
+	generator := openai.NewGenerator(cfg.Models.Generator, nil)
+	var scorer llm.Scorer
+	if cfg.Models.Scorer.Enabled() {
+		scorer = openai.NewScorer(cfg.Models.Scorer, nil)
+	}
+	report := check.Run(ctx, cfg, generator, scorer)
+	report.Print(os.Stdout)
+	if report.Failed() {
+		return errors.New("some checks failed")
+	}
+	return nil
+}

@@ -1,0 +1,183 @@
+// Package config loads bapsearch's configuration: one TOML file, overridable
+// by a short, explicit list of environment variables.
+//
+// Every default lives in Defaults() and nowhere else. There are deliberately
+// no size knobs (tokens, characters, message counts): every size is derived
+// at runtime from the real context window reported by the model server.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+
+	"github.com/BurntSushi/toml"
+)
+
+// Config is the whole configuration.
+type Config struct {
+	Server ServerConfig `toml:"server"`
+	Models ModelsConfig `toml:"models"`
+}
+
+// ServerConfig covers the HTTP server and local storage.
+type ServerConfig struct {
+	// Addr is the listen address of the HTTP server.
+	Addr string `toml:"addr"`
+	// DataDir holds the SQLite database.
+	DataDir string `toml:"data_dir"`
+}
+
+// ModelsConfig lists the model endpoints. Only the generator is required;
+// without a scorer, ranking falls back to BM25 (no model at all).
+type ModelsConfig struct {
+	Generator Endpoint `toml:"generator"`
+	Scorer    Endpoint `toml:"scorer"`
+}
+
+// Endpoint describes one model behind an API.
+type Endpoint struct {
+	// Provider selects the adapter. Only "openai" (any OpenAI-compatible
+	// server: llama.cpp, Ollama, vLLM, LM Studio…) exists today.
+	Provider string `toml:"provider"`
+	// BaseURL is the API base, as for the OpenAI SDK — it includes the
+	// version path, e.g. "http://localhost:8080/v1". Empty disables the endpoint.
+	BaseURL string `toml:"base_url"`
+	// Model is the model name sent with each request (llama.cpp in single-model
+	// mode ignores it; Ollama, vLLM and llama.cpp's router mode route on it).
+	Model string `toml:"model"`
+	// APIKey is sent as a bearer token when set.
+	APIKey string `toml:"api_key"`
+	// ContextTokens overrides the context window discovered from the server.
+	// Leave it at 0 unless the server cannot report it.
+	ContextTokens int `toml:"context_tokens"`
+	// Temperature for generation. Nil keeps the server's default.
+	Temperature *float64 `toml:"temperature"`
+	// ExtraBody is merged into every request body, for server-specific options
+	// (e.g. chat_template_kwargs = { enable_thinking = false }).
+	ExtraBody map[string]any `toml:"extra_body"`
+	// QueryFormat shapes the rerank query when an instruction is given.
+	// Placeholders: {instruction}, {query}.
+	QueryFormat string `toml:"query_format"`
+}
+
+// Enabled reports whether the endpoint is configured.
+func (e Endpoint) Enabled() bool { return strings.TrimSpace(e.BaseURL) != "" }
+
+// Defaults returns the single source of default values.
+func Defaults() Config {
+	temperature := 0.15
+	return Config{
+		Server: ServerConfig{
+			Addr:    ":8080",
+			DataDir: "data",
+		},
+		Models: ModelsConfig{
+			Generator: Endpoint{
+				Provider:    "openai",
+				Temperature: &temperature,
+			},
+			Scorer: Endpoint{
+				Provider:    "openai",
+				QueryFormat: "{instruction}\n{query}",
+			},
+		},
+	}
+}
+
+// envOverrides is the complete list of environment variables honoured, so
+// nothing is read from the environment behind the config file's back.
+var envOverrides = map[string]func(*Config, string){
+	"BAPSEARCH_ADDR":              func(c *Config, v string) { c.Server.Addr = v },
+	"BAPSEARCH_DATA_DIR":          func(c *Config, v string) { c.Server.DataDir = v },
+	"BAPSEARCH_GENERATOR_URL":     func(c *Config, v string) { c.Models.Generator.BaseURL = v },
+	"BAPSEARCH_GENERATOR_MODEL":   func(c *Config, v string) { c.Models.Generator.Model = v },
+	"BAPSEARCH_GENERATOR_API_KEY": func(c *Config, v string) { c.Models.Generator.APIKey = v },
+	"BAPSEARCH_SCORER_URL":        func(c *Config, v string) { c.Models.Scorer.BaseURL = v },
+	"BAPSEARCH_SCORER_MODEL":      func(c *Config, v string) { c.Models.Scorer.Model = v },
+	"BAPSEARCH_SCORER_API_KEY":    func(c *Config, v string) { c.Models.Scorer.APIKey = v },
+}
+
+// EnvVars lists the honoured environment variables (for docs and --help).
+func EnvVars() []string {
+	names := make([]string, 0, len(envOverrides))
+	for name := range envOverrides {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// Load reads the TOML file at path (a missing file is fine: defaults and
+// environment apply), then the environment overrides, then validates.
+func Load(path string) (Config, error) {
+	cfg := Defaults()
+	if path != "" {
+		meta, err := toml.DecodeFile(path, &cfg)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			// No file: defaults + environment only.
+		case err != nil:
+			return Config{}, fmt.Errorf("reading %s: %w", path, err)
+		default:
+			// A typo in a key must not be silently ignored.
+			if undecoded := meta.Undecoded(); len(undecoded) > 0 {
+				keys := make([]string, len(undecoded))
+				for i, key := range undecoded {
+					keys[i] = key.String()
+				}
+				// extra_body is free-form by design; anything else is a mistake.
+				var unknown []string
+				for _, key := range keys {
+					if !strings.Contains(key, ".extra_body") {
+						unknown = append(unknown, key)
+					}
+				}
+				if len(unknown) > 0 {
+					return Config{}, fmt.Errorf("%s: unknown keys: %s", path, strings.Join(unknown, ", "))
+				}
+			}
+		}
+	}
+	for name, apply := range envOverrides {
+		if value, ok := os.LookupEnv(name); ok {
+			apply(&cfg, strings.TrimSpace(value))
+		}
+	}
+	return cfg, cfg.Validate()
+}
+
+// Validate reports configuration errors in one message.
+func (c Config) Validate() error {
+	var problems []string
+	if strings.TrimSpace(c.Server.Addr) == "" {
+		problems = append(problems, "server.addr is empty")
+	}
+	if strings.TrimSpace(c.Server.DataDir) == "" {
+		problems = append(problems, "server.data_dir is empty")
+	}
+	if !c.Models.Generator.Enabled() {
+		problems = append(problems, "models.generator.base_url is required (e.g. http://localhost:8080/v1)")
+	}
+	for name, endpoint := range map[string]Endpoint{"generator": c.Models.Generator, "scorer": c.Models.Scorer} {
+		if !endpoint.Enabled() {
+			continue
+		}
+		if endpoint.Provider != "openai" {
+			problems = append(problems, fmt.Sprintf("models.%s.provider %q is not supported (only \"openai\")", name, endpoint.Provider))
+		}
+		if endpoint.ContextTokens < 0 {
+			problems = append(problems, fmt.Sprintf("models.%s.context_tokens must be >= 0", name))
+		}
+	}
+	if c.Models.Scorer.Enabled() && !strings.Contains(c.Models.Scorer.QueryFormat, "{query}") {
+		problems = append(problems, "models.scorer.query_format must contain {query}")
+	}
+	if len(problems) > 0 {
+		sort.Strings(problems)
+		return errors.New("invalid configuration: " + strings.Join(problems, "; "))
+	}
+	return nil
+}

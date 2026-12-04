@@ -1,28 +1,23 @@
-COMPOSE = docker compose -f docker/docker-compose.yml
-COMPOSE_GPU = docker compose -f docker/docker-compose.yml -f docker/docker-compose.gpu.yml
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+CONFIG  ?= bapsearch.toml
 
-.PHONY: up down logs build config up-gpu build-gpu config-gpu
-
-up:
-	$(COMPOSE) up --build
-
-up-gpu:
-	$(COMPOSE_GPU) up --build
-
-down:
-	$(COMPOSE) down
-
-logs:
-	$(COMPOSE) logs -f
+.PHONY: build test test-race vet check run
 
 build:
-	$(COMPOSE) build
+	go build -ldflags "-X main.version=$(VERSION)" -o bin/bapsearch ./cmd/bapsearch
 
-build-gpu:
-	$(COMPOSE_GPU) build
+test:
+	go test ./...
 
-config:
-	$(COMPOSE) config
+test-race:
+	go test -race ./...
 
-config-gpu:
-	$(COMPOSE_GPU) config
+vet:
+	go vet ./...
+
+# Verify the model servers declared in $(CONFIG).
+check: build
+	./bin/bapsearch check -config $(CONFIG)
+
+run: build
+	./bin/bapsearch serve -config $(CONFIG)

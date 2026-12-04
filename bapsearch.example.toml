@@ -1,0 +1,41 @@
+# bapsearch configuration — copy to bapsearch.toml and adapt.
+#
+# There are no size settings (tokens, characters, number of messages):
+# every size is derived from the context window the model server reports.
+# Run `bapsearch check` after any change to verify the model servers.
+
+[server]
+addr = ":8080"
+data_dir = "data"
+
+# The model that writes (answers, reformulations). Required.
+# base_url is the OpenAI API base, version path included.
+[models.generator]
+provider = "openai"                     # any OpenAI-compatible server
+base_url = "http://localhost:8081/v1"   # llama.cpp llama-server
+model = "qwen3-4b-instruct"             # ignored by single-model llama.cpp; routes Ollama, vLLM, llama.cpp router
+# api_key = ""
+temperature = 0.15
+# context_tokens = 0                    # only if the server cannot report it
+
+# Server-specific options merged into every request. Answers must start
+# immediately, so reasoning ("thinking") is switched off.
+#
+# Some chat templates ignore this switch and always open <think> (the Qwen3.5
+# GGUF conversions do); llama-server's --reasoning off and --reasoning-budget 0
+# do not help then (checked with llama.cpp b12977). Serve the model with a
+# template that honors it, e.g. for Qwen3.5:
+#   llama-server -m model.gguf --jinja \
+#     --chat-template-file contrib/chat-templates/qwen3.5-thinking-switch.jinja
+# `bapsearch check` fails with this explanation when thinking is still on.
+[models.generator.extra_body]
+chat_template_kwargs = { enable_thinking = false }   # llama.cpp, vLLM (Qwen3-style templates)
+# reasoning_effort = "none"                          # some OpenAI-compatible servers
+
+# The decision model (reranker). Optional: without it, ranking uses BM25.
+# llama.cpp:  llama-server -m bge-reranker-v2-m3.gguf --rerank --port 8082
+# [models.scorer]
+# provider = "openai"
+# base_url = "http://localhost:8082/v1"
+# model = "reranker"
+# query_format = "{instruction}\n{query}"

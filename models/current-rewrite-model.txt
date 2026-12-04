@@ -1,1 +1,0 @@
-Phi-4-mini-instruct.Q8_0.gguf

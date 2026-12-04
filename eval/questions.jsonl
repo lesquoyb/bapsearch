@@ -1,0 +1,32 @@
+{"id":"fr-fact-tour-eiffel","lang":"fr","kind":"fact","question":"Quelle est la hauteur de la tour Eiffel ?","expect_any":["330","324"]}
+{"id":"fr-fact-maastricht","lang":"fr","kind":"fact","question":"En quelle année a été signé le traité de Maastricht ?","expect_any":["1992"]}
+{"id":"fr-fact-canberra","lang":"fr","kind":"fact","question":"Quelle est la capitale de l'Australie ?","expect_any":["canberra"]}
+{"id":"fr-fact-miserables","lang":"fr","kind":"fact","question":"Qui a écrit Les Misérables ?","expect_any":["hugo"]}
+{"id":"fr-fact-bastille","lang":"fr","kind":"fact","question":"Quand a eu lieu la prise de la Bastille ?","expect_any":["1789"]}
+{"id":"fr-fact-lumiere","lang":"fr","kind":"fact","question":"Quelle est la vitesse de la lumière dans le vide ?","expect_any":["299 792","299792","300 000"]}
+{"id":"fr-explain-virus","lang":"fr","kind":"explain","question":"Quelle est la différence entre un virus et une bactérie ?","expect_any":["cellule","antibiotique"]}
+{"id":"fr-explain-pac","lang":"fr","kind":"explain","question":"Comment fonctionne une pompe à chaleur ?","expect_any":["compresseur","fluide"]}
+{"id":"fr-explain-presidentielle","lang":"fr","kind":"explain","question":"Comment fonctionne l'élection présidentielle en France ?","expect_any":["deux tours","suffrage universel"]}
+{"id":"fr-howto-crepes","lang":"fr","kind":"howto","question":"Quelle est la recette de la pâte à crêpes ?","expect_all":["farine","lait"],"expect_any":["œuf","oeuf"]}
+{"id":"fr-howto-bouilloire","lang":"fr","kind":"howto","question":"Comment détartrer une bouilloire ?","expect_any":["vinaigre","acide citrique","bicarbonate"]}
+{"id":"fr-tech-git-soft","lang":"fr","kind":"tech","question":"Comment annuler le dernier commit git sans perdre les modifications ?","expect_any":["--soft"]}
+{"id":"fr-tech-docker-ps","lang":"fr","kind":"tech","question":"Quelle commande docker affiche aussi les conteneurs arrêtés ?","expect_any":["ps -a","ps --all","ls -a","ls --all"]}
+{"id":"fr-tech-venv","lang":"fr","kind":"tech","question":"Comment créer un environnement virtuel Python ?","expect_any":["venv"]}
+{"id":"fr-compare-ssd","lang":"fr","kind":"compare","question":"Quelle est la différence entre un SSD et un disque dur ?","expect_any":["flash","plateau","mécanique"]}
+{"id":"fr-compare-asso-scop","lang":"fr","kind":"compare","question":"Quelle est la différence entre une association loi 1901 et une SCOP ?","expect_all":["coopérative"],"expect_any":["lucratif","bénéfice"]}
+{"id":"fr-multihop-zola","lang":"fr","kind":"multi_hop","question":"Dans quelle ville est né l'auteur de Germinal ?","expect_any":["paris"],"notes":"Germinal → Émile Zola → né à Paris (1840)."}
+{"id":"fr-multihop-coupe-2018","lang":"fr","kind":"multi_hop","question":"Quelle est la capitale du pays qui a gagné la Coupe du monde de football 2018 ?","expect_any":["paris"],"notes":"Vainqueur 2018 → France → Paris."}
+{"id":"en-fact-fahrenheit","lang":"en","kind":"fact","question":"What is the boiling point of water at sea level in Fahrenheit?","expect_any":["212"]}
+{"id":"en-fact-mona-lisa","lang":"en","kind":"fact","question":"Who painted the Mona Lisa?","expect_any":["leonardo","vinci"]}
+{"id":"en-fact-berlin-wall","lang":"en","kind":"fact","question":"What year did the Berlin Wall fall?","expect_any":["1989"]}
+{"id":"en-fact-bones","lang":"en","kind":"fact","question":"How many bones are in the adult human body?","expect_any":["206"]}
+{"id":"en-fact-jupiter","lang":"en","kind":"fact","question":"What is the largest planet in the solar system?","expect_any":["jupiter"]}
+{"id":"en-fact-salt","lang":"en","kind":"fact","question":"What is the chemical formula of table salt?","expect_any":["nacl"]}
+{"id":"en-explain-photosynthesis","lang":"en","kind":"explain","question":"How does photosynthesis work?","expect_any":["chlorophyll","carbon dioxide","co2"]}
+{"id":"en-tech-tcp-udp","lang":"en","kind":"tech","question":"What is the difference between TCP and UDP?","expect_any":["connection"]}
+{"id":"en-tech-git-revert","lang":"en","kind":"tech","question":"How do I undo a git commit that was already pushed?","expect_any":["git revert"]}
+{"id":"en-tech-http-429","lang":"en","kind":"tech","question":"What does HTTP status code 429 mean?","expect_any":["too many requests"]}
+{"id":"en-howto-flat-tire","lang":"en","kind":"howto","question":"How do I change a flat tire on a car?","expect_any":["jack","lug"]}
+{"id":"en-multihop-go","lang":"en","kind":"multi_hop","question":"Who founded the company that created the Go programming language?","expect_all":["page","brin"],"notes":"Go → Google → Larry Page and Sergey Brin."}
+{"id":"fr-unanswerable-pull","lang":"fr","kind":"unanswerable","question":"Quelle était la couleur du pull porté par le boulanger de mon quartier le 3 mars 2019 ?","expect_unanswerable":true}
+{"id":"en-unanswerable-breakfast","lang":"en","kind":"unanswerable","question":"What did my neighbour have for breakfast last Tuesday?","expect_unanswerable":true}

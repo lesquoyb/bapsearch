@@ -1,0 +1,425 @@
+# Refonte de bapsearch — document de conception
+
+> Statut : **proposition à valider** (2026-12-04). Rien n'est implémenté.
+> Ce document sert de référence pour la refonte, livrée bloc par bloc (§ 14).
+
+## 1. Objectifs et contraintes
+
+- **Moteur de recherche self-hosted** : afficher vite des résultats dans un bon
+  ordre, puis une réponse courte, sourcée, écrite rapidement.
+- **Local d'abord, matériel modeste** : doit tourner sur une petite machine. On
+  évite de multiplier les modèles (un LLM génératif + au plus un petit modèle de
+  décision).
+- **Modèles hors de l'application** : bapsearch parle à des API ; il n'embarque,
+  ne télécharge et ne pilote plus aucun modèle. OpenAI-compatible d'abord,
+  Anthropic et Gemini ensuite.
+- **Événementiel partout** : aucun composant n'interroge un autre en boucle pour
+  savoir si quelque chose a changé.
+- **Aucune limite arbitraire** : une seule source de vérité pour les tailles (le
+  contexte réel du modèle), aucune troncature silencieuse.
+- **Traçabilité** : chaque décision et chaque retour utilisateur est enregistré,
+  pour mesurer, déboguer et plus tard entraîner nos propres modèles de décision.
+- **Bloc par bloc** : chaque bloc fonctionne, est testé et mesuré avant le suivant.
+
+## 2. Diagnostic de l'existant (pourquoi refonder)
+
+Chiffres tirés de `logs/backend.jsonl` (mars–avril 2026, ancien code) ; les
+causes sont toujours présentes dans le code actuel.
+
+| Problème | Preuve | Effet |
+|---|---|---|
+| Polling généralisé | 95 k `GET /summaries`, 65 k `/results`, 69 k `/llama-status`, 45 k reconnexions de `/answer/stream` | CPU gaspillé, bugs d'état, contention |
+| Une seule connexion SQLite pour toute l'appli | `db.SetMaxOpenConns(1)`, pas de WAL (`main.go`) | chaque poll bloque les écritures du pipeline |
+| La réponse attend **toutes** les pages | `WaitForAnswerReady` relit la base toutes les 750 ms jusqu'à `ready`, posé après le dernier fetch (10 s) + rescue (60 s) + embedding | une page lente bloque tout |
+| ~30 % des pages perdues au fetch | 242 échecs dont 207 en **403** ; User-Agent `bap-search/0.1` | moins de sources, plus de rescues |
+| SearXNG attend son moteur le plus lent | presque tous les moteurs par défaut, `request_timeout: 8` (max 15) + 1 retry | résultats bruts lents |
+| Couplage aux conteneurs llama | 256 des 280 échecs de réponse = `503 Loading model` → boucle de reconnexion | réponses en erreur |
+| Limites de taille partout | 73 références, ~15 variables d'env, coupes en dur 3000/2500/500/180 chars, `fitMessagesToContext` | sources en erreur « input too large », coupes invisibles |
+| Un seul worker de traitement global | `BAP_SUMMARY_WORKERS=1` | deux recherches se mettent en file |
+| Extraction Python derrière le GIL | `ThreadingHTTPServer` + trafilatura | les extractions « parallèles » sont sérialisées |
+| Mauvais modèle d'embeddings possible sans alerte | copie de travail : `Qwen3.5-0.8B` (modèle de chat) en embeddings | classement quasi aléatoire |
+
+## 3. Architecture cible
+
+```
+                 ┌────────────── Caddy (TLS) + forward-auth (Authelia) ──────────────┐
+navigateur ──SSE/POST──►                                                             │
+client MCP ──Streamable HTTP + jeton──►      bapsearch (binaire Go unique)            │
+                 │  ┌──────────┐   ┌────────────┐   ┌────────────┐   ┌───────────┐   │
+                 │  │ api/ui   │   │ mcp        │   │ agent      │   │ store     │   │
+                 │  │ SSE+POST │   │ outils     │   │ réponse,   │   │ SQLite WAL│   │
+                 │  └────┬─────┘   └─────┬──────┘   │ mode avancé│   │ journal   │   │
+                 │       └───── bus d'événements ───┴─────┬──────┘   └─────▲─────┘   │
+                 │                     │                  │                │         │
+                 │  ┌──────────────────▼──────────────────▼────────────────┴──────┐  │
+                 │  │ engine : recherche · fetch · extraction · passages · scoring │  │
+                 │  └──────┬───────────────────┬────────────────────┬─────────────┘  │
+                 └─────────┼───────────────────┼────────────────────┼────────────────┘
+                       SearXNG            sites web        fournisseurs de modèles
+                                                    (llama.cpp / Ollama / vLLM / Anthropic / Gemini)
+```
+
+- **engine** : utilisable seul, sans LLM (recherche, lecture de page, passages
+  classés). C'est ce que le MCP expose en premier.
+- **agent** : reformulation, réponse citée, vérification de couverture, mode
+  avancé. Ne parle aux modèles que via l'interface fournisseurs (§ 4).
+- **Un seul binaire Go** (UI compilée embarquée), SQLite, pas de Python ni de
+  Node à l'exécution (sous réserve du choix d'extracteur, § 6).
+
+## 4. Fournisseurs de modèles
+
+Deux interfaces seulement, implémentées par des adaptateurs :
+
+```go
+type Generator interface { // texte, en streaming
+    Stream(ctx context.Context, req ChatRequest) (<-chan Delta, error)
+    Info(ctx context.Context) (ModelInfo, error) // fenêtre de contexte réelle
+}
+type Scorer interface { // décision oui/non → score
+    Score(ctx context.Context, instruction, query string, docs []string) ([]float64, error)
+}
+```
+
+| Adaptateur | Generator | Scorer | Priorité |
+|---|---|---|---|
+| OpenAI-compatible (llama.cpp, Ollama, vLLM, LM Studio…) | `/v1/chat/completions` | `/v1/rerank` (format Jina/Cohere) si dispo, sinon LLM en oui/non, sinon BM25 | **bloc 0** |
+| Gemini | via son endpoint OpenAI-compatible d'abord | idem (pas de rerank natif) | plus tard |
+| Anthropic | Messages API native (streaming) | pas d'embeddings ni de rerank → décisions locales | plus tard |
+
+La fenêtre de contexte est **lue sur le serveur** quand il l'expose
+(llama.cpp `/props`, Ollama `/api/show`, Gemini `models.get`), sinon déclarée
+une fois dans la config. Un **test au démarrage** vérifie que le scorer classe
+correctement des paires connues (aurait détecté le modèle de chat utilisé en
+embeddings) et publie un avertissement sinon.
+
+## 5. Sobriété en modèles
+
+Aujourd'hui : 3 rôles (réponse, embeddings, réécriture). Cible :
+
+- **Niveau 0 — un seul modèle** : le LLM génératif (2–4 B quantisé). Tri des
+  résultats et passages en **BM25** (aucun modèle) ; le LLM ne sert de juge
+  oui/non (1 token, logprobs quand le serveur les expose) que sur une poignée de
+  candidats, car c'est cher sur CPU.
+- **Niveau 1 — recommandé** : + **un petit modèle de décision** (cross-encoder
+  multilingue, ~0,1–0,6 B, quelques centaines de Mo), servi par le même serveur
+  (llama.cpp `--reranking`). Avec des instructions différentes, ce seul modèle
+  fait **toutes** les décisions : pertinence d'un résultat, d'un passage,
+  couverture d'une sous-question. La phrase « L'utilisateur veut savoir : X ;
+  ce passage contient-il une partie de la réponse ? » est exactement son format.
+- **Pas de modèle d'embeddings obligatoire.** Il ne redeviendrait utile que pour
+  chercher dans un gros volume local (historique, cache de pages), plus tard.
+- **Reformulation** : faite par le LLM génératif, pas par un modèle dédié.
+- **Plus tard** : notre propre modèle de décision (§ 10), même interface `Scorer`.
+
+## 6. Recherche simple — le pipeline
+
+Chaque étape publie ses événements dès qu'elle a quelque chose ; rien n'attend
+la fin d'une autre étape sans nécessité.
+
+1. **Requête reçue** → en parallèle :
+   - recherche SearXNG avec la requête brute ;
+   - reformulation structurée par le LLM (JSON : besoin en une phrase, 1–3
+     requêtes, langue). Elle n'est **jamais** sur le chemin des premiers résultats.
+2. **Résultats bruts affichés** dès la réponse de SearXNG.
+3. **Réordonnancement** : scoring titre + extrait contre le besoin (ou la
+   requête brute si la reformulation n'est pas encore là) → événement `reorder`.
+4. **Fetch des meilleurs résultats** avec une **échéance globale** (quelques
+   secondes, pas par page) ; vrai User-Agent de navigateur ; cache des pages
+   limité à la conversation (relances, mode avancé) ; le rescue navigateur furtif n'est **jamais** sur ce chemin
+   (réservé au mode avancé, optionnel).
+5. **Extraction** → texte structuré (titres, listes, tableaux), puis
+   **découpage en passages** (par section/paragraphes, taille dérivée du
+   contexte du scorer : un passage tient toujours par construction).
+6. **Scoring des passages** contre le besoin.
+7. **Réponse** dès que les meilleurs passages sont là (pas toutes les pages) :
+   LLM instruct, température 0,1–0,2, pas de thinking, streaming, citations
+   `[n]` reliées aux passages.
+8. **Vérification de couverture** (§ 8) → proposer le mode avancé si besoin.
+
+**SearXNG, en progressif** : au lieu d'une requête qui attend le moteur le
+plus lent, une requête **par moteur** en parallèle (paramètre `engines=`),
+liste blanche de moteurs rapides et fiables, timeout ~2–3 s, pas de retry.
+Chaque moteur qui répond publie ses résultats, fusionnés par RRF (reciprocal
+rank fusion). Configuré par nous, mesuré au bloc 1.
+
+**Extraction — choix des outils** (état de l'art fin 2026, à confirmer sur
+notre corpus `bench/`) :
+
+| Outil | Constat | Pour nous |
+|---|---|---|
+| trafilatura (Python) | toujours parmi les meilleurs sur les benchmarks indépendants | référence actuelle, mais Python + GIL |
+| **go-trafilatura** | portage Go à parité de qualité avec la version Python, plus rapide avec les extracteurs de repli intégrés | **candidat principal** : in-process, plus de sidecar Python |
+| rs-trafilatura (Rust) | meilleur score sur le benchmark WCXB (dev), avantage qui ne tient pas sur le split held-out | intéressant, mais FFI ou sidecar |
+| Readability (Mozilla / go-readability) | très bon rappel, mais 4× plus de boilerplate | repli |
+| Resiliparse | ~8× plus rapide que trafilatura, qualité proche, faible sur les pages à listes (recettes…) | non (Python/C++) |
+| Defuddle | récent, pas de benchmark publié | à surveiller |
+| LLM d'extraction (MinerU-HTML 0,6 B, ReaderLM-v2 1,5 B) | gain surtout sur les pages de listings ; ReaderLM-v2 sous les heuristiques | non : un modèle de plus par page |
+
+Critère de choix au bloc 1 : sur notre corpus, **les passages utiles sont-ils
+présents** (rappel), bruit (menus), structure conservée, temps, et
+déployabilité (pas de runtime en plus).
+
+## 7. Budget de contexte — aucune limite arbitraire
+
+- **Une seule source de vérité** : la fenêtre de contexte réelle de chaque
+  modèle (§ 4).
+- **Un seul calcul** : `contexte − prompt système − question − réserve de
+  réponse = place pour les passages` ; on remplit par score décroissant.
+  L'historique de conversation entre tant qu'il tient (les plus anciens
+  sortent d'abord).
+- **Aucune coupe silencieuse** : un événement `budget` dit ce qui a été fourni
+  et écarté (« 12 passages fournis, 4 écartés faute de place »), visible dans
+  l'UI et les traces.
+- **Compter les tokens sans tokenizer embarqué** : `/tokenize` quand le
+  serveur l'offre (llama.cpp) ; sinon un ratio caractères/token calibré en
+  continu sur le `usage.prompt_tokens` que renvoie chaque appel. La marge de
+  sécurité découle de l'erreur observée, pas d'une constante.
+- **Pas de `max_tokens` de réponse arbitraire** : la réponse dispose du reste
+  du contexte (une réserve minimale est garantie par le calcul).
+- **Réglages restants** : URL/nom des modèles, température, nombre de sources,
+  échéances de fetch. Tout le reste est dérivé.
+
+## 8. Question non répondue → mode avancé
+
+Fini les listes de phrases (`followUpSearchTrigger`) et le marqueur
+`<<NEED_MORE_SEARCH>>` dans le flux. Deux signaux explicites :
+
+- **Avant de répondre** : si les meilleurs passages ont un score faible, on le
+  dit et on propose le mode avancé au lieu de générer une mauvaise réponse.
+- **Après la réponse** : courte vérification structurée (JSON : couvert /
+  partiel / non + ce qui manque), par le scorer ou le LLM.
+
+**Mode avancé** : découpage en sous-questions → recherches en parallèle →
+passages scorés par sous-question → boucle de contrôle : relancer des requêtes
+mieux formulées pour les sous-questions non couvertes, jusqu'à couverture ou
+budget (itérations / temps) épuisé → synthèse citée. L'UI montre les
+sous-questions et leur état en direct. Le rescue navigateur furtif (optionnel)
+peut servir ici.
+
+## 9. Architecture événementielle
+
+- **Run** : chaque recherche, relance ou mode avancé est un *run* avec un
+  **journal d'événements** append-only, numérotés.
+- **Bus en mémoire** (canaux Go) : les étapes publient ; les abonnés sont le flux
+  SSE du navigateur, les notifications de progression MCP et l'écrivain SQLite.
+  Plus aucune boucle « relire la base jusqu'à ce que le statut change ».
+- **SQLite en WAL** : un écrivain dédié (écritures groupées), lectures
+  concurrentes. Fin de la connexion unique partagée.
+- **Navigateur** : **une** connexion SSE par run, reprise sans perte ni doublon
+  après coupure (`Last-Event-ID` rejoué depuis le journal) ; actions par POST
+  (chercher, annuler, feedback). Zéro `setInterval`. Servi en **HTTP/2** par
+  le proxy : en HTTP/1.1, un navigateur plafonne à 6 connexions par domaine,
+  et quelques onglets ouverts suffisent à bloquer les flux SSE.
+- **Annulation** : annuler le contexte du run, propagé à toutes les étapes.
+- **Santé des modèles** : passive (déduite des vrais appels) + sonde au
+  démarrage et après échec avec backoff ; un `503 Loading model` est réessayé
+  côté serveur, et l'UI reçoit un seul événement « modèle en chargement ».
+- **Ressources** : sémaphores par ressource (slots du serveur LLM, fetchs
+  concurrents) ; la position en file est publiée comme événement.
+- **Le même journal sert** à l'UI en direct, à rejouer l'historique à
+  l'identique, au débogage et aux données d'entraînement (§ 10).
+
+Événements (première liste) : `run.started`, `query.reformulated`,
+`results.raw`, `results.reordered`, `page.fetched` / `page.failed`,
+`passages.scored`, `budget`, `answer.delta`, `answer.citation`,
+`coverage.checked`, `run.done` / `run.failed` / `run.cancelled` ; mode avancé :
+`plan.subquestions`, `subquestion.updated`.
+
+## 10. Traces, feedback et modèle de décision maison
+
+- **Tout est tracé dès le bloc 0** (c'est le journal du § 9) : chaque décision
+  avec son entrée (besoin, passage), le modèle, le score, la décision prise.
+- **Signaux implicites** : passage cité dans la réponse, source cliquée,
+  relance en mode avancé, requête reformulée par l'utilisateur.
+- **Signaux explicites** : 👍/👎 sur la réponse ; « utile / inutile » sur une
+  source ou un passage.
+- **Export** : `bapsearch export-dataset` → JSONL (paires/triplets besoin,
+  passage, label) prêt pour l'entraînement. Tout reste local ; l'export est
+  manuel.
+- **Plus tard — notre modèle de décision** : affiner un petit encodeur
+  multilingue (ou en entraîner un) sur ces données ; étiquettes = feedback +
+  éventuellement un « professeur » (LLM plus gros, local ou distant) qui étiquette
+  hors ligne les paires journalisées (distillation). Même interface `Scorer`,
+  comparé sur le jeu d'évaluation du bloc 0 avant de remplacer quoi que ce soit.
+
+## 11. MCP
+
+Transport Streamable HTTP (SDK Go officiel), authentifié par jeton bearer
+(les clients MCP ne passent pas par la page de login). Outils :
+
+| Outil | Sans LLM ? | Rôle |
+|---|---|---|
+| `search` | oui | résultats réordonnés |
+| `read_page` | oui | texte propre d'une URL |
+| `find_passages` | oui (scorer ou BM25) | question → meilleurs passages sourcés |
+| `answer` | non | réponse citée |
+| `deep_research` | non | mode avancé, progression notifiée |
+
+## 12. Authentification
+
+Pas de code maison : le backend ne gère plus de mots de passe. Caddy (TLS
+auto) + **Authelia** en forward-auth par défaut (léger, fichier d'utilisateurs,
+2FA/passkeys) ; doc pour Authentik si déjà en place. Pour un usage
+personnel, **ne pas exposer du tout** et passer par Tailscale/WireGuard est
+souvent le plus simple et le plus sûr : on le documente comme option. Le backend
+lit `Remote-User` **uniquement** depuis le proxy et n'est pas exposé
+directement (aujourd'hui il publie son port, ce qui permet de contourner le proxy).
+
+## 13. Images
+
+1. Carrousel des images des sources retenues (`og:image`, images principales
+   extraites) : zéro coût de modèle.
+2. Option désactivée par défaut : un modèle VL choisit/décrit les images
+   pertinentes (chaque image coûte des centaines de tokens).
+
+## 14. Plan bloc par bloc
+
+| Bloc | Contenu | Validation avant de passer au suivant |
+|---|---|---|
+| 0 | Branche `refonte`, squelette, config minimale, interface fournisseurs + adaptateur OpenAI-compatible (stream, rerank, découverte du contexte), bus + journal SQLite WAL, harnais de latence, jeu d'évaluation (~30 questions FR/EN) | tests contre faux serveur **et** ton serveur réel ; reprise SSE testée |
+| 1 | SearXNG réglé, fetch (UA, échéance globale, cache), extraction (comparatif § 6), passages | corpus `bench/` : rappel mesuré, **zéro erreur de taille**, temps par étape |
+| 2 | Scoring : rerank, LLM oui/non, BM25 ; ordre des résultats et passages ; traces | jeu d'évaluation : bons passages en tête, temps |
+| 3 | API événementielle (SSE + POST) + MCP `search` / `read_page` / `find_passages` | testé depuis Claude Code en client MCP |
+| 4 | Agent : reformulation, réponse streamée citée, budget, vérification de couverture | temps au premier token, citations valides |
+| 5 | Nouvelle UI (un flux SSE par run, feedback) | parcours complet sans aucun polling |
+| 6 | Mode avancé + MCP `answer` / `deep_research` | questions difficiles du jeu d'éval |
+| 7 | Auth (Caddy + Authelia), compose d'exemple des modèles, docs | accès refusé sans login, MCP par jeton |
+| 8 | Images, export du dataset | — |
+| 9 | Adaptateurs Anthropic / Gemini natifs ; plus tard, modèle de décision maison | — |
+
+## 15. Ce qu'on supprime
+
+Conteneurs et entrypoints llama, téléchargement/sélection de modèles, fichiers
+de rôle `current-*-model.txt`, presets matériels, ~15 variables de taille,
+mémoire utilisateur, auth par mot de passe et inscription, HTMX + polling,
+rescue sur le chemin critique. L'ancien code reste dans l'historique git.
+
+## 16. Revue de la pile technique
+
+Le prototype a servi de preuve de concept ; chaque brique est remise en
+question. Critères : sobriété (RAM, CPU, nombre de services), latence,
+fiabilité, simplicité de déploiement, maintenance.
+
+| Brique | Aujourd'hui | Alternatives étudiées | Choix proposé | À mesurer |
+|---|---|---|---|---|
+| Langage serveur | Go | Python (écosystème ML, mais lourd et GIL), Rust (rapide, dev lent), TypeScript/Bun (Readability/Defuddle natifs, runtime lourd) | **Go** : l'appli fait des E/S et de l'orchestration, les modèles sont externes ; binaire unique, cross-compilation ARM triviale | — |
+| Base de données | SQLite (modernc), **1 seule connexion**, pas de WAL | PostgreSQL (+ BM25/pgvector : puissant mais un service de plus), DuckDB (analytique, pas fait pour des écritures concurrentes), KV embarqué bbolt/Pebble (pas de requêtes), fichiers JSONL (pas de requêtes) | **SQLite bien utilisé** : WAL, un écrivain dédié + pool de lecteurs ; driver modernc (pur Go), mattn (cgo) seulement si la mesure l'exige | débit du journal d'événements |
+| Index / cache | cache mémoire des pages | index plein texte persistant (FTS5, Bleve), base vectorielle | **pas d'index persistant** : revenir sur un sujet déjà exploré n'arrive pas en pratique (formulations, résultats des moteurs et contenu des pages changent). BM25 calculé **en mémoire, par run** ; cache des pages limité à une conversation (relances, mode avancé) | — |
+| Source de résultats | SearXNG, une requête qui attend le moteur le plus lent | 4get, MetaGer (moins maintenus), YaCy (index P2P propre, qualité faible), Whoogle (archivé), API payantes (Brave…, pas self-hosted) | **SearXNG en progressif** (§ 6) derrière une interface `SearchProvider` : une API payante pourra s'ajouter pour qui le souhaite | latence par moteur, qualité |
+| Fetch | Go `net/http`, UA `bap-search/0.1` | — | Go `net/http`, en-têtes de navigateur réalistes, HTTP/2, compression, cache conditionnel (ETag) | taux de succès sur le corpus |
+| Pages rendues en JS | Scrapling/camoufox (~2,2 Go), opt-in | Chrome headless (chromedp), Playwright, **Lightpanda** (navigateur headless léger en Zig, compatible CDP, mémoire très inférieure à Chrome d'après ses propres benchs, jeune, AGPL) | **Lightpanda à tester** pour le rendu JS, hors chemin critique ; le module anti-blocage reste optionnel comme aujourd'hui | couverture réelle sur nos sites |
+| Extraction | trafilatura Python + sidecar | § 6 | **go-trafilatura** favori | rappel des passages utiles |
+| Découpage, comptage de tokens | aucun découpage ; `/tokenize` fragile | bibliothèques de chunking, tokenizers embarqués | découpage maison par sections/paragraphes ; comptage calibré (§ 7) | — |
+| Classement | cosinus d'embeddings | — | BM25 en mémoire + RRF entre moteurs + `Scorer` (§ 4–5) | jeu d'évaluation |
+| Serveur de modèles (côté utilisateur) | 2 conteneurs llama.cpp pilotés par l'appli | Ollama (pratique, **pas de rerank natif** : repli LLM oui/non), vLLM (GPU, lourd), LM Studio | **llama.cpp `llama-server`** en exemple par défaut ; son **mode routeur** sert plusieurs modèles derrière un seul endpoint (rerank via le routeur à vérifier, sinon 2 instances) ; Ollama et vLLM documentés | rerank via le routeur |
+| Transport temps réel | SSE + polling HTMX | WebSocket (bidirectionnel inutile ici, pas de reprise native), WebTransport (immature) | **SSE** avec `Last-Event-ID`, actions en POST, HTTP/2 | — |
+| Bus d'événements | aucun (base relue en boucle) | NATS embarqué (persistance, rejeu, mais surdimensionné), Redis (un service de plus) | **canaux Go en mémoire + journal SQLite** | — |
+| UI | templates Go + HTMX + ~1 700 lignes de JS inline | **Datastar** (piloté serveur via SSE, sans build, SDK Go ; mais l'UI aurait son propre protocole de patchs HTML à côté du JSON de l'API/MCP), React/Vue (plus lourds) | **Svelte 5**, compilé en fichiers statiques embarqués dans le binaire : l'UI consomme le **même flux JSON** que tout client de l'API ; Node seulement au build | poids du bundle |
+| Rendu Markdown | serveur (goldmark + bluemonday) | — | côté client, incrémental pendant le streaming, assaini | — |
+| Reverse proxy | nginx (doc) | Traefik (orienté labels Docker), nginx | **Caddy** : TLS auto, HTTP/2-3, `forward_auth` natif, config courte, SSE sans réglage spécial | — |
+| Auth | mots de passe maison + oauth2-proxy/Authentik optionnels | Authentik, Keycloak, Zitadel (lourds), Pocket ID (passkeys, OIDC), tinyauth (très léger), Tailscale (pas d'exposition) | **Authelia** par défaut ; tinyauth si ultra-léger ; Tailscale documenté (§ 12) | — |
+| MCP | aucun | `mark3labs/mcp-go` | **SDK Go officiel** (Streamable HTTP) | — |
+| Configuration | env + table settings + presets, valeurs par défaut dupliquées | — | fichier unique (TOML) + surcharge par env pour l'infra ; préférences utilisateur en base via l'UI ; une seule déclaration des valeurs par défaut | — |
+| Observabilité | JSON maison (`backend.jsonl`, `llm.jsonl`) | OpenTelemetry + collecteur (un service de plus), Prometheus | `slog` JSON sur stdout + **chronologie par run** tirée du journal (durée de chaque étape), page de debug ; OpenTelemetry en option plus tard | — |
+| Packaging | compose + image Python + llama | — | image Go **sans Python** (si go-trafilatura retenu), multi-arch amd64/arm64 ; binaire utilisable aussi sans Docker | taille d'image, RAM au repos |
+| Tests | Go + faux serveurs | — | conserver les faux serveurs + jeu d'évaluation + harnais de latence ; smoke test UI | — |
+| Entraînement (plus tard) | — | — | outillage Python **hors ligne** dans `training/` (non déployé), modèle exporté en GGUF pour llama.cpp | — |
+
+## 17. Choix par défaut (à confirmer)
+
+1. Même dépôt, branche `refonte`.
+2. Go, binaire unique, image sans Python.
+3. SQLite en WAL (driver modernc), pas d'index persistant.
+4. SearXNG interrogé moteur par moteur, en progressif.
+5. Extracteur choisi par mesure au bloc 1 (go-trafilatura favori) ; Lightpanda
+   testé pour le rendu JS, hors chemin critique.
+6. UI : Svelte 5 compilé et embarqué, sur le même flux JSON que l'API.
+7. Caddy + Authelia, Tailscale documenté.
+8. llama.cpp `llama-server` (mode routeur) comme serveur de modèles d'exemple.
+9. On garde les conversations (relances sur les mêmes sources), on supprime la
+   mémoire utilisateur.
+10. Modèle de décision par défaut choisi par mesure au bloc 2 parmi des
+    cross-encoders multilingues de 0,1 à 0,6 B.
+
+## 18. Avancement
+
+### Bloc 0 — fondations : fait (branche `refonte`, non commité)
+
+Livré :
+
+- **Config** (`internal/config`) : un fichier TOML + 8 variables d'env
+  listées en un seul endroit ; une clé inconnue est une erreur (une ancienne
+  `max_tokens` ne passe plus en silence) ; aucune taille configurable.
+- **Store** (`internal/store`) : SQLite en WAL, un écrivain unique qui
+  regroupe naturellement les écritures (sans minuterie ni taille de file), un
+  pool de lecteurs ; une écriture fautive ne fait pas échouer son lot ; au
+  démarrage, les runs laissés « en cours » par un arrêt brutal sont clos.
+  Schéma unique versionné, **sans migration** (la rétrocompatibilité n'est
+  pas un objectif) : une base d'une autre version, ou un fichier étranger,
+  est refusée au démarrage avec un message qui dit quoi faire.
+- **Bus d'événements** (`internal/events`) : journal par run + curseurs
+  réveillés à chaque ajout ; un lecteur lent ne bloque ni ne perd rien ; un
+  run fini quitte la mémoire seulement une fois son dernier événement écrit,
+  puis est rejoué depuis la base.
+- **Runs** (`internal/runs`) : exactement un événement terminal par run
+  (fin, erreur, annulation, panique, arrêt du serveur).
+- **API** (`internal/api`) : flux SSE par run, reprise par `Last-Event-ID`
+  sans perte ni doublon, `204` quand le client a tout (EventSource arrête de
+  se reconnecter), annulation en POST.
+- **Adaptateur OpenAI-compatible** (`internal/llm/openai`) : streaming,
+  raisonnement séparé (`reasoning_content`, `reasoning`, et bloc `<think>`
+  laissé dans le contenu, même coupé entre deux morceaux), attente du
+  « Loading model » avec un seul signal, erreurs de dépassement de contexte
+  typées (llama.cpp, vLLM), contexte réel découvert (config → llama.cpp
+  `/props` → `/v1/models` → Ollama `/api/ps` → `/api/show`, sinon erreur
+  explicite), comptage de tokens exact (`/apply-template` + `/tokenize`) ou
+  calibré sur l'usage réel, scorer `/rerank` qui refuse un score manquant.
+- **`bapsearch check`** : vérifie streaming, thinking désactivé, contexte,
+  comptage, et que le scorer classe le document pertinent devant l'autre. Un
+  modèle qui passe toute sa réponse à réfléchir échoue avec la cause et le
+  remède, pas un simple « réponse vide ».
+- **Tests d'intégration** (`internal/llm/openai/integration_test.go`) :
+  lancés seulement si `BAPSEARCH_TEST_GENERATOR_URL` /
+  `BAPSEARCH_TEST_SCORER_URL` pointent vers de vrais serveurs.
+- **`bapsearch timeline <run>`** : chronologie de latence d'un run, tirée du
+  journal (harnais de mesure des blocs suivants).
+- **Jeu d'évaluation** (`eval/questions.jsonl`) : 32 questions FR/EN, 7
+  types (faits, explications, pratiques, technique, comparaisons, multi-sauts,
+  sans réponse).
+
+Validé : tous les tests passent, y compris sous `-race` ; test de fumée du
+binaire (`serve`, `/healthz`, 404, `check` face à un serveur absent).
+
+**Validé contre de vrais serveurs** (llama.cpp b12977, CPU, Windows) :
+générateur Qwen3.5-0.8B Q8_0 (`-c 8192`), scorer bge-reranker-v2-m3 FP16
+(`--rerank`).
+
+- `bapsearch check` passe entièrement : premier token 85 ms à 1,4 s selon la
+  charge, 7 à 18 tok/s ; contexte 8192 découvert via `/props`
+  (`default_generation_settings.n_ctx`, le `n_ctx` de premier niveau est
+  vide) ; comptage exact ; les deux cas de classement FR/EN passent.
+- Tests d'intégration : le comptage exact est **égal** au `prompt_tokens`
+  renvoyé par le serveur ; le dépassement de contexte réel est reconnu et
+  typé (32 781 tokens pour 8 192) ; la sortie contrainte par schéma JSON est
+  valide ; le scorer classe le passage pertinent devant l'autre.
+
+Trouvé en route :
+
+- Le modèle de chat des GGUF Qwen3.5 ouvre **toujours** `<think>` et ignore
+  `enable_thinking=false` ; ni `--reasoning off`, ni `--reasoning-budget 0`,
+  ni un champ par requête n'y changent rien. Remède : un modèle de chat qui
+  respecte l'interrupteur (`contrib/chat-templates/qwen3.5-thinking-switch.jinja`,
+  servi avec `--jinja --chat-template-file`). `check` détecte le cas et
+  l'explique.
+- Le `/rerank` de llama.cpp renvoie des **logits bruts** (7,47 contre −11,04),
+  pas des probabilités : tout seuil de décision (bloc 2) devra normaliser
+  (sigmoïde) ou se calibrer par modèle.
+
+Ménage (pas de rétrocompatibilité) : retirés de la branche l'ancienne doc
+(`docs/*.md` sauf ce document), `docker/`, les fichiers de rôle des modèles
+(`models/*.txt`) et `logs/` ; `models/`, `logs/`, `database/` et `backend/`
+sont ignorés pour que les fichiers locaux restent sur le disque. README
+réécrit pour le seul nouvel état.
+
+**Pas encore validé** : Ollama et vLLM (aucune instance disponible ici) ; le
+choix du modèle de décision reste au bloc 2.

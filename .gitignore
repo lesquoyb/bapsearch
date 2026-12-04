@@ -1,14 +1,22 @@
-models/*.gguf
-models/*.part
-logs/*.jsonl
-database/*.db
-database/*.db-*
-backend/bap-search-backend.exe
-backend/bap-search-backend
-backend/backend.exe
-docker/.env
+# Build output
+/bin/
+/bapsearch
+/bapsearch.exe
+
+# Local configuration and state
+/bapsearch.toml
+/data/
 .env
-models/current-model.txt
+
+# Model files and old local state: bapsearch does not manage models
+/models/
+/logs/
+/database/
+/backend/
+
+# Claude Code session data
 /.claude
+
+# Python (bench/)
 __pycache__/
 *.pyc
