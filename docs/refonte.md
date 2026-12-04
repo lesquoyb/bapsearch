@@ -343,7 +343,7 @@ fiabilité, simplicité de déploiement, maintenance.
 
 ## 18. Avancement
 
-### Bloc 0 — fondations : fait (branche `refonte`, non commité)
+### Bloc 0 — fondations : fait (commit `2cb1449`)
 
 Livré :
 
@@ -423,3 +423,75 @@ réécrit pour le seul nouvel état.
 
 **Pas encore validé** : Ollama et vLLM (aucune instance disponible ici) ; le
 choix du modèle de décision reste au bloc 2.
+
+### Bloc 1 — recherche, fetch, extraction, passages : en cours
+
+Livré (testé contre faux serveurs, `-race`) :
+
+- **Recherche** (`internal/search`) : SearXNG interrogé **moteur par moteur
+  en parallèle** ; chaque moteur qui répond publie la liste fusionnée par
+  RRF (k = 60) ; un moteur lent ou bloqué ne retient rien ; la raison
+  d'échec de chaque moteur est remontée (captcha, accès refusé…) ;
+  dédoublonnage d'URL (www, slash final, paramètres de pistage).
+  Réglages SearXNG dédiés : `contrib/searxng/settings.yml` (JSON, pas de
+  limiteur, 3 s par moteur, pas de retry).
+- **Fetch** (`internal/fetch`) : échéance **globale** portée par le contexte
+  (pas de timeout par page) ; en-têtes de navigateur ; HTTP/2 ; cookies par
+  session ; **cache limité à la session** (une URL téléchargée une fois,
+  requêtes concurrentes partagées ; une échéance dépassée n'est pas mise en
+  cache) ; conversion UTF-8 par l'en-tête HTTP ou la déclaration du document,
+  jamais par devinette statistique ; échecs classés (`blocked`, `http`,
+  `unsupported`, `deadline`, `network`, `too_large`). Seule garde non dérivée :
+  32 Mio de HTML, protection mémoire qui **échoue bruyamment** et ne tronque
+  jamais (une longue page Wikipédia fait ~2 Mo).
+- **Extraction** (`internal/extract`) : go-trafilatura (3 variantes : base,
+  avec repli, rappel) et go-readability, derrière une interface commune ; une
+  seule conversion HTML → blocs (titres, paragraphes, listes imbriquées,
+  tableaux, code, citations) pour que la comparaison ne porte que sur le
+  choix du contenu. Page sans contenu propre → `ErrNoContent`.
+- **Passages** (`internal/passages`) : une section n'est jamais coupée en
+  travers d'un titre ; les petits blocs d'une section sont regroupés ; un bloc
+  trop grand est découpé (lignes, puis phrases, puis mots), **jamais tronqué** ;
+  chaque passage est recompté avec le tokenizer du modèle et tient le budget
+  par construction ; une ligne de contexte (titre > section) précède le corps.
+- **Budget des passages** (`Scorer.PassageBudget`) : limite d'entrée réelle −
+  requête (comptée) − surcoût fixe de la paire (mesuré). Vérifié contre le
+  vrai reranker : exact au token près (483 passe, 484 est refusé).
+- **`bapsearch eval engines`** : mesure chaque moteur sur le jeu d'évaluation
+  (taux de réponse, latences p50/p90, résultats, réponse dans les extraits,
+  apport au top 10).
+
+Trouvé en route :
+
+- **La vraie limite du reranker est 512 tokens, pas 8192.** llama.cpp évalue
+  une paire requête+passage en un seul lot physique (`-ub`, 512 par défaut) et
+  ne l'expose pas dans `/props` ; au-delà, HTTP 500. Exactement le genre
+  d'erreur de taille cachée qui faisait échouer le prototype. L'adaptateur la
+  **sonde** désormais (une paire d'un token de plus que le contexte : le refus
+  donne la limite et le surcoût de la paire), reconnaît ce refus et celui de
+  TEI comme erreurs de taille typées, et `check` l'affiche avec le remède
+  (`-ub`/`-b`).
+- go-trafilatura crée certains éléments sans code d'atome (listes, tableaux
+  aplatis sans correction) et renvoie le titre comme « contenu » d'une page
+  vide : les deux cas sont gérés et testés.
+- **Moteurs de recherche bloqués depuis cette machine** (SearXNG 2026.3.17,
+  image locale de mars, 32 questions, 13 moteurs) : duckduckgo et startpage
+  → captcha, google/qwant/mojeek → accès refusé, brave → trop de requêtes,
+  dès la **première** requête, conteneur neuf, HTTP/2 ou non. Seuls yandex
+  (78 % de réponses, réponse attendue dans les extraits pour 77 % des
+  questions) et bing (38 %) répondent. Premiers résultats : p50 1,0 s,
+  p90 1,9 s ; tous moteurs terminés : p50 1,5 s (borné par le délai de 3 s).
+  Cause non établie : image SearXNG vieille de 9 mois (les moteurs cassent
+  souvent) ou réputation de l'IP.
+
+Reste à faire :
+
+- Décider de la source de résultats (voir ci-dessus) et fixer les moteurs
+  par défaut sur mesure.
+- Corpus réel (résultats des 32 questions) : taux de succès du fetch,
+  comparaison des extracteurs (rappel : la réponse attendue, présente dans la
+  page, survit-elle à l'extraction ? bruit, temps), **zéro erreur de taille**
+  en scorant tous les passages avec le vrai reranker, temps par étape.
+- Assembler le pipeline en *run* (événements `results.raw`,
+  `page.fetched`/`page.failed`, `passages.ready`) avec l'échéance de fetch.
+

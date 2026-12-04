@@ -1,0 +1,28 @@
+# SearXNG settings for bapsearch.
+#
+# bapsearch queries SearXNG once per engine, in parallel, and merges the
+# answers as they arrive (reciprocal rank fusion): a slow engine never holds
+# back the others. SearXNG is only reached by bapsearch, never exposed.
+use_default_settings: true
+
+server:
+  # Set SEARXNG_SECRET in the environment; this value is only a fallback.
+  secret_key: "bapsearch-replace-me"
+  limiter: false          # bapsearch is the only client
+  public_instance: false
+  image_proxy: false
+
+search:
+  safe_search: 0
+  autocomplete: ""
+  formats:
+    - json
+
+outgoing:
+  # Each engine gets its own request from bapsearch, so this is the per-engine
+  # deadline. No retries: an engine that is slow or failing is skipped for
+  # this query, the others are already on screen.
+  request_timeout: 3.0
+  max_request_timeout: 3.0
+  retries: 0
+  enable_http2: true

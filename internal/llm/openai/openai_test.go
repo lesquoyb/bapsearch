@@ -422,3 +422,55 @@ func TestRerankMissingScoreIsAnError(t *testing.T) {
 		t.Fatal("a document without a score must be an error, not a silent zero")
 	}
 }
+
+// llama.cpp scores a pair in one physical batch: the real limit is far
+// below the context window and only shows up in the refusal.
+func TestScorerInputLimitIsProbed(t *testing.T) {
+	const batch = 512
+	fake := newFake(t, map[string]http.HandlerFunc{
+		"GET /props": func(w http.ResponseWriter, r *http.Request) {
+			io.WriteString(w, `{"default_generation_settings":{"n_ctx":8192}}`)
+		},
+		"POST /v1/rerank": func(w http.ResponseWriter, r *http.Request) {
+			var body struct {
+				Query     string   `json:"query"`
+				Documents []string `json:"documents"`
+			}
+			json.NewDecoder(r.Body).Decode(&body)
+			tokens := len(strings.Fields(body.Query)) + 2
+			for _, document := range body.Documents {
+				tokens += len(strings.Fields(document))
+			}
+			if tokens > batch {
+				w.WriteHeader(http.StatusInternalServerError)
+				fmt.Fprintf(w, `{"error":{"code":500,"message":"input (%d tokens) is too large to process. increase the physical batch size (current batch size: %d)","type":"server_error"}}`, tokens, batch)
+				return
+			}
+			io.WriteString(w, `{"results":[{"index":0,"relevance_score":1.5}]}`)
+		},
+	})
+	cfg := endpoint(fake.URL)
+	cfg.Model = ""
+	scorer := NewScorer(cfg, nil)
+	info, err := scorer.Info(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.ContextTokens != batch || !strings.Contains(info.ContextSource, "probed") {
+		t.Fatalf("info = %+v, want the 512-token physical batch", info)
+	}
+
+	_, err = scorer.Score(context.Background(), llm.ScoreRequest{Query: "q", Documents: []string{strings.Repeat("w ", 600)}})
+	var exceeded *llm.ContextExceededError
+	if !errors.As(err, &exceeded) || exceeded.PromptTokens != 603 || exceeded.ContextTokens != batch {
+		t.Fatalf("want a typed size error, got %v", err)
+	}
+}
+
+func TestTEIInputLimitMessage(t *testing.T) {
+	err := parseError(http.StatusRequestEntityTooLarge, []byte(`{"error":"Input validation error: `+"`inputs`"+` must have less than 512 tokens. Given: 610","error_type":"Validation"}`))
+	var exceeded *llm.ContextExceededError
+	if !errors.As(err, &exceeded) || exceeded.ContextTokens != 511 || exceeded.PromptTokens != 610 {
+		t.Fatalf("got %#v", err)
+	}
+}

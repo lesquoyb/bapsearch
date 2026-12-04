@@ -173,10 +173,14 @@ var scorerCases = []struct {
 
 func checkScorer(ctx context.Context, report *Report, scorer llm.Scorer) {
 	info, err := scorer.Info(ctx)
-	if err != nil {
-		report.add(Warn, "scorer context", "%v (needed to size passages)", err)
-	} else {
-		report.add(OK, "scorer context", "%d tokens (from %s)", info.ContextTokens, info.ContextSource)
+	switch {
+	case err != nil:
+		report.add(Fail, "scorer input limit", "%v (passages are sized from it)", err)
+	case strings.Contains(info.ContextSource, "probed"):
+		report.add(OK, "scorer input limit", "%d tokens per query+passage (%s); passages are sized to fit. "+
+			"With llama.cpp, -ub and -b raise it (up to the model's context)", info.ContextTokens, info.ContextSource)
+	default:
+		report.add(OK, "scorer input limit", "%d tokens per query+passage (%s)", info.ContextTokens, info.ContextSource)
 	}
 	for index, c := range scorerCases {
 		name := fmt.Sprintf("scorer ranking #%d", index+1)

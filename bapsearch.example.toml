@@ -8,6 +8,18 @@
 addr = ":8080"
 data_dir = "data"
 
+# Where web results come from. SearXNG needs the JSON format enabled; use
+# contrib/searxng/settings.yml:
+#   docker run -d --name bapsearch-searxng -p 127.0.0.1:8888:8080 \
+#     -v ./contrib/searxng/settings.yml:/etc/searxng/settings.yml:ro \
+#     -e SEARXNG_SECRET=$(openssl rand -hex 32) searxng/searxng
+# Each engine is queried on its own, in parallel: results show as soon as one
+# answers. Measure them from your network with `bapsearch eval engines`.
+[search]
+searxng_url = "http://localhost:8888"
+engines = ["duckduckgo", "google", "brave", "startpage", "wikipedia"]
+language = "auto"
+
 # The model that writes (answers, reformulations). Required.
 # base_url is the OpenAI API base, version path included.
 [models.generator]

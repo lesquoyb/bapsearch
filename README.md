@@ -42,11 +42,12 @@ derived from the context window the model server reports.
 | `bapsearch serve` | Run the HTTP server (default command). |
 | `bapsearch check` | Probe the configured model servers and report. |
 | `bapsearch timeline <run-id>` | Time each step of a past run from its event journal. |
+| `bapsearch eval engines` | Measure each SearXNG engine from your network on the evaluation set. |
 | `bapsearch version` | Print the version. |
 
 All commands take `-config path` (default: `$BAPSEARCH_CONFIG`, else
 `bapsearch.toml`). Environment overrides: `BAPSEARCH_ADDR`,
-`BAPSEARCH_DATA_DIR`, `BAPSEARCH_GENERATOR_URL|MODEL|API_KEY`,
+`BAPSEARCH_DATA_DIR`, `BAPSEARCH_SEARXNG_URL`, `BAPSEARCH_GENERATOR_URL|MODEL|API_KEY`,
 `BAPSEARCH_SCORER_URL|MODEL|API_KEY`.
 
 ## HTTP API (block 0)
@@ -87,9 +88,11 @@ migrated: a database from another version is refused with a clear message.
 | `cmd/bapsearch` | The binary. |
 | `internal/events`, `internal/runs`, `internal/store`, `internal/api` | Event bus and journal, run lifecycle, SQLite, HTTP. |
 | `internal/llm` | Provider interfaces; `openai/` is the OpenAI-compatible adapter. |
+| `internal/search`, `internal/fetch`, `internal/extract`, `internal/passages` | Progressive SearXNG search, page fetching, content extraction, passages sized to the models. |
 | `internal/check`, `internal/timeline`, `internal/eval` | Setup verification, run timing, evaluation questions. |
 | `eval/questions.jsonl` | Fixed FR/EN question set used to measure each block. |
 | `contrib/chat-templates` | Chat templates with a working thinking switch. |
+| `contrib/searxng` | SearXNG settings for bapsearch (JSON on, one request per engine). |
 | `bench/` | Fetch and extraction benchmarks. |
 
 ## License

@@ -34,6 +34,12 @@ func (f fakeScorer) Score(ctx context.Context, req llm.ScoreRequest) ([]float64,
 func (f fakeScorer) Info(ctx context.Context) (llm.ModelInfo, error) {
 	return llm.ModelInfo{ContextTokens: 512, ContextSource: "config"}, nil
 }
+func (f fakeScorer) CountTokens(ctx context.Context, text string) (llm.TokenCount, error) {
+	return llm.TokenCount{Tokens: len(strings.Fields(text)), Exact: true}, nil
+}
+func (f fakeScorer) PassageBudget(ctx context.Context, instruction, query string) (llm.TokenCount, error) {
+	return llm.TokenCount{Tokens: 512 - len(strings.Fields(instruction+" "+query)) - 4, Exact: true}, nil
+}
 
 func healthy() fakeGenerator {
 	return fakeGenerator{

@@ -19,6 +19,7 @@ import (
 // Config is the whole configuration.
 type Config struct {
 	Server ServerConfig `toml:"server"`
+	Search SearchConfig `toml:"search"`
 	Models ModelsConfig `toml:"models"`
 }
 
@@ -28,6 +29,17 @@ type ServerConfig struct {
 	Addr string `toml:"addr"`
 	// DataDir holds the SQLite database.
 	DataDir string `toml:"data_dir"`
+}
+
+// SearchConfig is where web results come from.
+type SearchConfig struct {
+	// SearXNGURL is the base URL of the SearXNG instance (JSON format enabled).
+	SearXNGURL string `toml:"searxng_url"`
+	// Engines are queried one by one, in parallel; each one's results are
+	// shown as soon as it answers.
+	Engines []string `toml:"engines"`
+	// Language sent to SearXNG: "auto" lets it detect, or a code like "fr".
+	Language string `toml:"language"`
 }
 
 // ModelsConfig lists the model endpoints. Only the generator is required;
@@ -74,6 +86,11 @@ func Defaults() Config {
 			Addr:    ":8080",
 			DataDir: "data",
 		},
+		Search: SearchConfig{
+			SearXNGURL: "http://localhost:8888",
+			Engines:    DefaultEngines(),
+			Language:   "auto",
+		},
 		Models: ModelsConfig{
 			Generator: Endpoint{
 				Provider:    "openai",
@@ -87,11 +104,19 @@ func Defaults() Config {
 	}
 }
 
+// DefaultEngines are SearXNG's own default general web engines. To be
+// replaced by the measured set once `bapsearch eval engines` gives a
+// reliable one (docs/refonte.md § 18).
+func DefaultEngines() []string {
+	return []string{"duckduckgo", "google", "brave", "startpage", "wikipedia"}
+}
+
 // envOverrides is the complete list of environment variables honoured, so
 // nothing is read from the environment behind the config file's back.
 var envOverrides = map[string]func(*Config, string){
 	"BAPSEARCH_ADDR":              func(c *Config, v string) { c.Server.Addr = v },
 	"BAPSEARCH_DATA_DIR":          func(c *Config, v string) { c.Server.DataDir = v },
+	"BAPSEARCH_SEARXNG_URL":       func(c *Config, v string) { c.Search.SearXNGURL = v },
 	"BAPSEARCH_GENERATOR_URL":     func(c *Config, v string) { c.Models.Generator.BaseURL = v },
 	"BAPSEARCH_GENERATOR_MODEL":   func(c *Config, v string) { c.Models.Generator.Model = v },
 	"BAPSEARCH_GENERATOR_API_KEY": func(c *Config, v string) { c.Models.Generator.APIKey = v },
@@ -157,6 +182,19 @@ func (c Config) Validate() error {
 	}
 	if strings.TrimSpace(c.Server.DataDir) == "" {
 		problems = append(problems, "server.data_dir is empty")
+	}
+	if strings.TrimSpace(c.Search.SearXNGURL) == "" {
+		problems = append(problems, "search.searxng_url is empty")
+	}
+	if len(c.Search.Engines) == 0 {
+		problems = append(problems, "search.engines is empty")
+	}
+	seenEngines := map[string]bool{}
+	for _, engine := range c.Search.Engines {
+		if seenEngines[engine] {
+			problems = append(problems, fmt.Sprintf("search.engines lists %q twice", engine))
+		}
+		seenEngines[engine] = true
 	}
 	if !c.Models.Generator.Enabled() {
 		problems = append(problems, "models.generator.base_url is required (e.g. http://localhost:8080/v1)")

@@ -48,6 +48,8 @@ func main() {
 		err = runCheck(args)
 	case "timeline":
 		err = runTimeline(args)
+	case "eval":
+		err = runEval(args)
 	case "version":
 		fmt.Println(version)
 	case "help", "-h", "--help":
@@ -67,6 +69,7 @@ func usage() {
   bapsearch [serve] [-config path]   run the server
   bapsearch check   [-config path]   verify the model servers
   bapsearch timeline [-config path] <run-id>   latency of each step of a run
+  bapsearch eval engines [flags]     measure each SearXNG engine on the evaluation set
   bapsearch version
 
 The configuration file defaults to bapsearch.toml (or $BAPSEARCH_CONFIG).

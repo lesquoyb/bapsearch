@@ -167,4 +167,41 @@ func TestRealScorer(t *testing.T) {
 	if len(scores) != 2 || scores[1] <= scores[0] {
 		t.Fatalf("scores = %v: the relevant passage must rank first", scores)
 	}
+
+	info, err := scorer.Info(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("input limit %d tokens (%s)", info.ContextTokens, info.ContextSource)
+	_, err = scorer.Score(ctx, llm.ScoreRequest{Query: "q", Documents: []string{strings.Repeat(" x", 2*info.ContextTokens)}})
+	var exceeded *llm.ContextExceededError
+	if !errors.As(err, &exceeded) {
+		t.Fatalf("an oversized pair must give a typed size error, got %T: %v", err, err)
+	}
+	if exceeded.ContextTokens != info.ContextTokens {
+		t.Fatalf("refusal says %d tokens, Info said %d", exceeded.ContextTokens, info.ContextTokens)
+	}
+
+	// The passage budget is exact at the boundary: a document of exactly
+	// the budget is scored, one token more is refused.
+	const instruction = "Does this passage contain part of the answer to the user's question?"
+	const query = "Quelle est la capitale de l'Australie ?"
+	budget, err := scorer.PassageBudget(ctx, instruction, query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !budget.Exact {
+		t.Skip("no tokenizer endpoint: the budget is an estimate")
+	}
+	fits := strings.Repeat(" x", budget.Tokens)
+	if count, err := scorer.CountTokens(ctx, fits); err != nil || count.Tokens != budget.Tokens {
+		t.Fatalf("test document has %d tokens, want %d (%v)", count.Tokens, budget.Tokens, err)
+	}
+	if _, err := scorer.Score(ctx, llm.ScoreRequest{Instruction: instruction, Query: query, Documents: []string{fits}}); err != nil {
+		t.Fatalf("a document of exactly the budget (%d tokens) must be scored: %v", budget.Tokens, err)
+	}
+	if _, err := scorer.Score(ctx, llm.ScoreRequest{Instruction: instruction, Query: query, Documents: []string{fits + " x"}}); !errors.As(err, &exceeded) {
+		t.Fatalf("one token over the budget must be refused, got %v", err)
+	}
+	t.Logf("passage budget %d tokens for this query", budget.Tokens)
 }

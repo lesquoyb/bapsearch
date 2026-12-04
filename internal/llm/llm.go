@@ -104,7 +104,15 @@ type ScoreRequest struct {
 // comparable within one call only.
 type Scorer interface {
 	Score(ctx context.Context, req ScoreRequest) ([]float64, error)
+	// Info reports the effective input limit: the most tokens one
+	// query+document pair may have.
 	Info(ctx context.Context) (ModelInfo, error)
+	// CountTokens sizes a text with the scorer's own tokenizer.
+	CountTokens(ctx context.Context, text string) (TokenCount, error)
+	// PassageBudget is the most tokens a document may have to be scored
+	// against this instruction and query: the input limit minus the query
+	// and the pair's fixed overhead (special tokens).
+	PassageBudget(ctx context.Context, instruction, query string) (TokenCount, error)
 }
 
 // ErrContextUnknown means the server does not report its context window and
