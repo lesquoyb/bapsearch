@@ -275,3 +275,40 @@ func (g *Generator) calibrate(ctx context.Context) error {
 	g.calibrator.Observe(llm.MessageChars(messages), reply.Usage.PromptTokens)
 	return nil
 }
+
+// TextCounter sizes bare text (no chat template) with the generator's own
+// tokenizer: exact through llama.cpp /tokenize, else the calibrated
+// estimate. It lets passages be sized for the generator when there is no
+// scorer.
+type TextCounter struct{ g *Generator }
+
+// TextCounter returns the generator's bare-text counter.
+func (g *Generator) TextCounter() TextCounter { return TextCounter{g: g} }
+
+// CountTokens counts text as the generator's tokenizer would.
+func (t TextCounter) CountTokens(ctx context.Context, text string) (llm.TokenCount, error) {
+	g := t.g
+	if g.tokenizeSupported.Load() >= 0 {
+		var tokenized struct {
+			Tokens []json.RawMessage `json:"tokens"`
+		}
+		err := g.doJSON(ctx, http.MethodPost, g.root+"/tokenize", g.body(map[string]any{"content": text, "add_special": false}), &tokenized)
+		if err == nil {
+			g.tokenizeSupported.Store(1)
+			return llm.TokenCount{Tokens: len(tokenized.Tokens), Exact: true}, nil
+		}
+		if ctx.Err() != nil {
+			return llm.TokenCount{}, ctx.Err()
+		}
+		g.tokenizeSupported.CompareAndSwap(0, -1)
+	}
+	chars := len([]rune(text))
+	if estimate, ok := g.calibrator.Estimate(chars); ok {
+		return llm.TokenCount{Tokens: estimate}, nil
+	}
+	if err := g.calibrate(ctx); err != nil {
+		return llm.TokenCount{}, err
+	}
+	estimate, _ := g.calibrator.Estimate(chars)
+	return llm.TokenCount{Tokens: estimate}, nil
+}

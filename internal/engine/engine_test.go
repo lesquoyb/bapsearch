@@ -211,7 +211,7 @@ func TestDeadlineFailuresAndUnreadable(t *testing.T) {
 	}
 }
 
-func TestNoScorerSaysWhy(t *testing.T) {
+func TestNoSizerSaysWhy(t *testing.T) {
 	server := pages(t)
 	e := newEngine(fakeProvider{first: []string{server.URL + "/a"}}, nil, Config{Sources: 3, FetchDeadline: 5 * time.Second})
 	rec := &recorder{}
@@ -219,7 +219,7 @@ func TestNoScorerSaysWhy(t *testing.T) {
 		t.Fatal(err)
 	}
 	failed := rec.all(EventPassagesFailed)
-	if len(failed) != 1 || !strings.Contains(failed[0].data.(PassagesFailed).Error, "no scorer") {
+	if len(failed) != 1 || !strings.Contains(failed[0].data.(PassagesFailed).Error, "no passage sizer") {
 		t.Fatalf("passages.failed = %+v", failed)
 	}
 }

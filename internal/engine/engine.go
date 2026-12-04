@@ -15,7 +15,6 @@ import (
 
 	"github.com/lesquoyb/bapsearch/internal/extract"
 	"github.com/lesquoyb/bapsearch/internal/fetch"
-	"github.com/lesquoyb/bapsearch/internal/llm"
 	"github.com/lesquoyb/bapsearch/internal/passages"
 	"github.com/lesquoyb/bapsearch/internal/rank"
 	"github.com/lesquoyb/bapsearch/internal/search"
@@ -68,13 +67,15 @@ type Engine struct {
 	search    search.Provider
 	fetcher   *fetch.Fetcher
 	extractor extract.Extractor
-	scorer    llm.Scorer // nil: no passages until block 2 brings BM25 sizing
+	sizer     passages.Sizer // nil: pages are read but not split
 	cfg       Config
 }
 
-// New creates an engine. scorer may be nil.
-func New(provider search.Provider, fetcher *fetch.Fetcher, extractor extract.Extractor, scorer llm.Scorer, cfg Config) *Engine {
-	return &Engine{search: provider, fetcher: fetcher, extractor: extractor, scorer: scorer, cfg: cfg}
+// New creates an engine. sizer sizes passages for the model they go to:
+// the scorer (llm.Scorer is a Sizer), or the generator without one
+// (passages.ContextShare). nil: pages are read but not split.
+func New(provider search.Provider, fetcher *fetch.Fetcher, extractor extract.Extractor, sizer passages.Sizer, cfg Config) *Engine {
+	return &Engine{search: provider, fetcher: fetcher, extractor: extractor, sizer: sizer, cfg: cfg}
 }
 
 // SearchInput is a search request.
@@ -188,14 +189,14 @@ type budgetResult struct {
 
 func (e *Engine) startBudget(ctx context.Context, query string) *budgetResult {
 	b := &budgetResult{done: make(chan struct{})}
-	if e.scorer == nil {
-		b.err = errors.New("no scorer configured: passages need block 2 (BM25 sizing)")
+	if e.sizer == nil {
+		b.err = errors.New("no passage sizer: neither a scorer nor a generator to size passages for")
 		close(b.done)
 		return b
 	}
 	go func() {
 		defer close(b.done)
-		count, err := e.scorer.PassageBudget(ctx, e.cfg.Instruction, query)
+		count, err := e.sizer.PassageBudget(ctx, e.cfg.Instruction, query)
 		b.tokens, b.err = count.Tokens, err
 	}()
 	return b
@@ -287,7 +288,7 @@ func (r *reader) read(ctx context.Context, rank int, url string) {
 		return
 	}
 	start = time.Now()
-	split, err := passages.Split(ctx, doc, r.budget.tokens, r.engine.scorer)
+	split, err := passages.Split(ctx, doc, r.budget.tokens, r.engine.sizer)
 	if err != nil {
 		r.run.Emit(EventPassagesFailed, PassagesFailed{URL: url, Error: err.Error()})
 		return

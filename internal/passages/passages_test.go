@@ -140,3 +140,26 @@ func TestCountsAreCached(t *testing.T) {
 		t.Fatalf("%d counts for 3 identical blocks", counter.calls)
 	}
 }
+
+type fakeGenerator struct{ context int }
+
+func (f fakeGenerator) Stream(context.Context, llm.ChatRequest, func(llm.Delta)) (llm.Result, error) {
+	return llm.Result{}, nil
+}
+func (f fakeGenerator) Info(context.Context) (llm.ModelInfo, error) {
+	return llm.ModelInfo{ContextTokens: f.context}, nil
+}
+func (f fakeGenerator) CountTokens(context.Context, []llm.Message) (llm.TokenCount, error) {
+	return llm.TokenCount{}, nil
+}
+
+func TestContextShare(t *testing.T) {
+	sizer := ContextShare{Generator: fakeGenerator{context: 8192}, Text: &wordCounter{}, Pages: 8}
+	budget, err := sizer.PassageBudget(context.Background(), "", "q")
+	if err != nil || budget.Tokens != 1024 {
+		t.Fatalf("budget = %+v, %v; want 8192 / 8", budget, err)
+	}
+	if _, err := (ContextShare{Generator: fakeGenerator{context: 8192}, Text: &wordCounter{}}).PassageBudget(context.Background(), "", "q"); err == nil {
+		t.Fatal("zero pages must be an error")
+	}
+}

@@ -34,9 +34,15 @@ func buildEngine(cfg config.Config) (*engine.Engine, *fetch.Fetcher, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	generator := openai.NewGenerator(cfg.Models.Generator, nil)
 	var scorer llm.Scorer
+	// Passages are sized for the model that reads them: the scorer, or
+	// without one the generator (each page read gets an equal share of its
+	// context).
+	var sizer passages.Sizer = passages.ContextShare{Generator: generator, Text: generator.TextCounter(), Pages: cfg.Read.Sources}
 	if cfg.Models.Scorer.Enabled() {
 		scorer = openai.NewScorer(cfg.Models.Scorer, nil)
+		sizer = scorer
 	}
 	cheap, err := rank.Cheap(cfg.Rank.Cheap)
 	if err != nil {
@@ -47,11 +53,11 @@ func buildEngine(cfg config.Config) (*engine.Engine, *fetch.Fetcher, error) {
 	case "rerank":
 		refine = rank.Rerank{Scorer: scorer, Instruction: cfg.Rank.Instruction}
 	case "judge":
-		refine = rank.Judge{Model: openai.NewGenerator(cfg.Models.Generator, nil)}
+		refine = rank.Judge{Model: generator}
 	}
 	fetcher := fetch.New(nil)
 	provider := search.NewSearXNG(cfg.Search.SearXNGURL, cfg.Search.Engines, nil).WithWeights(cfg.Search.Weights)
-	e := engine.New(provider, fetcher, extractor, scorer, engine.Config{
+	e := engine.New(provider, fetcher, extractor, sizer, engine.Config{
 		Sources:           cfg.Read.Sources,
 		FetchDeadline:     cfg.Read.Deadline.Duration,
 		WaitForAllEngines: cfg.Read.WaitForAllEngines,
