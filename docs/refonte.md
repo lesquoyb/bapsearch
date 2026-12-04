@@ -612,3 +612,34 @@ Livré (testé, `-race`) :
   l'ordre des moteurs, fusions pondérées par moteur ; compte les pages qui
   contiennent la réponse parmi les `read.sources` lues. `eval corpus`
   enregistre désormais la liste complète des résultats (`results.jsonl`).
+- **Fusion pondérée par moteur** (`search.weights`) : les moteurs qui
+  renvoient souvent des pages hors sujet sont entendus moitié moins (défaut :
+  mwmbl, fynd et bing à 0,5). Une liste de moteurs propre à la config part
+  sans poids ; ses poids remplacent ceux par défaut.
+
+**Mesures** — corpus top 20 (`data/eval-corpus-20` : 625 résultats, 80 %
+téléchargés ; échéance 3 s → 76 %, 5 s → 79 %, cohérent avec le premier
+corpus), listes complètes enregistrées.
+
+*Quelles pages lire* (`eval results`, 30 questions à réponse ; une page
+« réponse » contient la réponse attendue après extraction ; un résultat au-delà
+des 20 premiers n'a pas été téléchargé et compte comme sans réponse, donc les
+gains ci-dessous sont des minorants) :
+
+| ordre | 4 pages lues : pages-réponses | ≥ 1 réponse | 8 pages lues : pages-réponses | ≥ 1 réponse | MRR 1re réponse |
+|---|---|---|---|---|---|
+| fusion actuelle (5 moteurs, poids égaux) | 41 | 25/30 | 74 | 26/30 | 0,52 |
+| **fusion pondérée (faibles à 0,5)** | **65** | 26/30 | **113** | 27/30 | **0,78** |
+| google cse + yandex seuls | — | — | 113 | 27/30 | 0,75 |
+| poids = taux mesurés par moteur | 65 | 26/30 | 113 | 27/30 | 0,78 |
+| BM25 (titre + extrait) seul | 44 | 23/30 | 73 | 26/30 | 0,58 |
+| RRF(fusion actuelle, BM25) | 60 | 26/30 | 106 | **29/30** | 0,74 |
+| RRF(fusion pondérée, BM25) | 56 | 26/30 | 98 | 28/30 | 0,67 |
+
+Lecture : à 4 pages lues (aucun résultat inconnu dans ce cas), **+59 % de
+pages utiles** en pondérant. Pour certaines questions françaises en langage
+naturel (« Quelle est la capitale de l'Australie ? »), les moteurs faibles
+remontaient des pages hors sujet (« Quelle est mon IP ») dans le top 8 à
+poids égal. Des poids génériques (moitié pour les faibles) font aussi bien que
+des poids mesurés : pas de surapprentissage sur le jeu d'évaluation, et
+retenu par défaut. BM25 sur titre + extrait n'ajoute rien à la pondération.
