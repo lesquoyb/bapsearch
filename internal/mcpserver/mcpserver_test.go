@@ -77,7 +77,8 @@ func setup(t *testing.T) (*mcp.ClientSession, string) {
 		engine.Config{Sources: 3, FetchDeadline: 5 * time.Second, ReadStart: engine.ReadFirst})
 	start := func(ctx context.Context, in engine.SearchInput) (string, error) {
 		return manager.Start(ctx, "search", in, func(ctx context.Context, run *runs.Run) error {
-			return e.Search(ctx, run, in, fetcher.NewSession())
+			_, err := e.Search(ctx, run, in, fetcher.NewSession())
+			return err
 		})
 	}
 	server := New(Deps{Engine: e, Fetcher: fetcher, Start: start, Bus: bus, Cancel: manager.Cancel, Sources: 3}, "test")

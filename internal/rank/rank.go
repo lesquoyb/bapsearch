@@ -32,6 +32,23 @@ type Ranker interface {
 	Absolute() bool
 }
 
+// Decider is implemented by rankers whose score carries a yes/no decision
+// (the decision model, the judge): Relevant says whether a score means
+// "this document answers the need".
+type Decider interface {
+	Relevant(score float64) bool
+}
+
+// Relevant asks a ranker for its decision on a score; ok is false when the
+// ranker makes none (BM25 only orders).
+func Relevant(r Ranker, score float64) (relevant, ok bool) {
+	d, ok := r.(Decider)
+	if !ok {
+		return false, false
+	}
+	return d.Relevant(score), true
+}
+
 // Parallel is implemented by rankers whose server runs several requests at
 // once: refining sends that many documents per call.
 type Parallel interface {

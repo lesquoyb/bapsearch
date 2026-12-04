@@ -86,6 +86,17 @@ func New(provider search.Provider, fetcher *fetch.Fetcher, extractor extract.Ext
 type SearchInput struct {
 	Query    string `json:"query"`
 	Language string `json:"language,omitempty"`
+	// Answer asks for a cited answer once the passages are ranked (the
+	// agent's part of the run; the engine itself ignores it).
+	Answer bool `json:"answer,omitempty"`
+}
+
+// Found is what a search found: the fused results and every passage read,
+// in the final ranking's order.
+type Found struct {
+	Results  []search.Result
+	Passages []RankedPassage
+	Ranked   PassagesRanked
 }
 
 // Event payloads.
@@ -151,13 +162,13 @@ type (
 )
 
 // Search runs one search. session carries the conversation's page cache.
-func (e *Engine) Search(ctx context.Context, run Emitter, in SearchInput, session *fetch.Session) error {
+func (e *Engine) Search(ctx context.Context, run Emitter, in SearchInput, session *fetch.Session) (Found, error) {
 	if strings.TrimSpace(in.Query) == "" {
-		return errors.New("empty query")
+		return Found{}, errors.New("empty query")
 	}
 	sources := e.cfg.Sources
 	if sources <= 0 {
-		return fmt.Errorf("engine: sources must be positive, got %d", sources)
+		return Found{}, fmt.Errorf("engine: sources must be positive, got %d", sources)
 	}
 	budget := e.startBudget(ctx, in.Query)
 	ranking := newRanker(ctx, e.cfg, in.Query, run)
@@ -174,14 +185,15 @@ func (e *Engine) Search(ctx context.Context, run Emitter, in SearchInput, sessio
 		}
 	})
 	run.Emit(EventResultsDone, ResultsDone{Engines: outcome.Engines, Results: outcome.Results})
+	found := Found{Results: outcome.Results}
 	if err != nil {
-		return err
+		return found, err
 	}
 	r.readTop(ctx, outcome.Results, sources)
 	r.wg.Wait()
 	run.Emit(EventPagesDone, r.summary())
-	ranking.finish()
-	return ctx.Err()
+	found.Ranked, found.Passages = ranking.finish()
+	return found, ctx.Err()
 }
 
 // budgetResult is the passage budget, computed once per search in the

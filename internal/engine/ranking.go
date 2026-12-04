@@ -30,6 +30,9 @@ type (
 		Score float64 `json:"score"`
 		// By names the ranker whose score places the passage here.
 		By string `json:"by"`
+		// Relevant is that ranker's yes/no decision, when it makes one (the
+		// decision model, the judge; not BM25).
+		Relevant *bool `json:"relevant,omitempty"`
 	}
 	PassagesRanked struct {
 		Ranking []PassageRef `json:"ranking"`
@@ -177,16 +180,25 @@ func (r *ranker) refineLoop() {
 		for i, index := range batch {
 			r.refined[index] = scores[i]
 			p := r.passages[index]
-			scored.Scores = append(scored.Scores, PassageRef{URL: p.URL, Index: p.Index, Score: scores[i], By: r.refine.Name()})
+			scored.Scores = append(scored.Scores, r.ref(p, scores[i], r.refine))
 		}
 		r.mu.Unlock()
 		r.run.Emit(EventPassagesScored, scored)
 	}
 }
 
+// ref describes a passage placed by a ranker's score.
+func (r *ranker) ref(p passages.Passage, score float64, by rank.Ranker) PassageRef {
+	ref := PassageRef{URL: p.URL, Index: p.Index, Score: score, By: by.Name()}
+	if relevant, ok := rank.Relevant(by, score); ok {
+		ref.Relevant = &relevant
+	}
+	return ref
+}
+
 // finish waits for the refining ranker (at most the deadline from now),
-// publishes the final ranking and returns it.
-func (r *ranker) finish() PassagesRanked {
+// publishes the final ranking and returns it with its passages.
+func (r *ranker) finish() (PassagesRanked, []RankedPassage) {
 	r.mu.Lock()
 	r.settled = true
 	r.mu.Unlock()
@@ -199,9 +211,23 @@ func (r *ranker) finish() PassagesRanked {
 	r.cancel()
 	r.mu.Lock()
 	ranked := r.snapshot(true)
+	byKey := make(map[PassageKey]passages.Passage, len(r.passages))
+	for _, p := range r.passages {
+		byKey[PassageKey{p.URL, p.Index}] = p
+	}
 	r.mu.Unlock()
 	r.run.Emit(EventPassagesRanked, ranked)
-	return ranked
+	out := make([]RankedPassage, 0, len(ranked.Ranking))
+	for _, ref := range ranked.Ranking {
+		out = append(out, RankedPassage{Passage: byKey[PassageKey{ref.URL, ref.Index}], Score: ref.Score, By: ref.By, Relevant: ref.Relevant})
+	}
+	return ranked, out
+}
+
+// PassageKey identifies a passage within a run.
+type PassageKey struct {
+	URL   string
+	Index int
 }
 
 // snapshot is the current order: refined passages first (by the refining
@@ -220,14 +246,14 @@ func (r *ranker) snapshot(final bool) PassagesRanked {
 	out := PassagesRanked{Final: final, Refined: len(head), Ranking: make([]PassageRef, 0, len(r.order))}
 	for _, index := range head {
 		p := r.passages[index]
-		out.Ranking = append(out.Ranking, PassageRef{URL: p.URL, Index: p.Index, Score: r.refined[index], By: r.refine.Name()})
+		out.Ranking = append(out.Ranking, r.ref(p, r.refined[index], r.refine))
 	}
 	for _, index := range r.order {
 		if _, ok := r.refined[index]; ok {
 			continue
 		}
 		p := r.passages[index]
-		out.Ranking = append(out.Ranking, PassageRef{URL: p.URL, Index: p.Index, Score: r.scores[index], By: r.cheap.Name()})
+		out.Ranking = append(out.Ranking, r.ref(p, r.scores[index], r.cheap))
 	}
 	if final && r.refine != nil {
 		out.Unrefined = len(r.order) - len(head)

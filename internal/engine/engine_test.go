@@ -137,7 +137,7 @@ func TestReadingStartsBeforeSlowEngines(t *testing.T) {
 	provider := fakeProvider{first: []string{server.URL + "/a"}, second: []string{server.URL + "/b"}, delay: 300 * time.Millisecond}
 	e := newEngine(provider, wordScorer{}, Config{Sources: 5, FetchDeadline: 5 * time.Second, ReadStart: ReadFirst})
 	rec := &recorder{}
-	if err := e.Search(context.Background(), rec, SearchInput{Query: "hauteur tour eiffel"}, fetch.New(nil).NewSession()); err != nil {
+	if _, err := e.Search(context.Background(), rec, SearchInput{Query: "hauteur tour eiffel"}, fetch.New(nil).NewSession()); err != nil {
 		t.Fatal(err)
 	}
 	if fetched, done := rec.index(EventPageFetched), rec.index(EventResultsDone); fetched < 0 || fetched > done {
@@ -169,7 +169,7 @@ func TestReadAll(t *testing.T) {
 	provider := fakeProvider{first: []string{server.URL + "/a"}, second: []string{server.URL + "/b"}, delay: 100 * time.Millisecond}
 	e := newEngine(provider, wordScorer{}, Config{Sources: 5, FetchDeadline: 5 * time.Second, ReadStart: ReadAll})
 	rec := &recorder{}
-	if err := e.Search(context.Background(), rec, SearchInput{Query: "q"}, fetch.New(nil).NewSession()); err != nil {
+	if _, err := e.Search(context.Background(), rec, SearchInput{Query: "q"}, fetch.New(nil).NewSession()); err != nil {
 		t.Fatal(err)
 	}
 	if fetched, done := rec.index(EventPageFetched), rec.index(EventResultsDone); fetched < done {
@@ -183,7 +183,7 @@ func TestDeadlineFailuresAndUnreadable(t *testing.T) {
 	e := newEngine(provider, wordScorer{}, Config{Sources: 10, FetchDeadline: 300 * time.Millisecond})
 	rec := &recorder{}
 	start := time.Now()
-	if err := e.Search(context.Background(), rec, SearchInput{Query: "q"}, fetch.New(nil).NewSession()); err != nil {
+	if _, err := e.Search(context.Background(), rec, SearchInput{Query: "q"}, fetch.New(nil).NewSession()); err != nil {
 		t.Fatal(err)
 	}
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
@@ -215,7 +215,7 @@ func TestNoSizerSaysWhy(t *testing.T) {
 	server := pages(t)
 	e := newEngine(fakeProvider{first: []string{server.URL + "/a"}}, nil, Config{Sources: 3, FetchDeadline: 5 * time.Second})
 	rec := &recorder{}
-	if err := e.Search(context.Background(), rec, SearchInput{Query: "q"}, fetch.New(nil).NewSession()); err != nil {
+	if _, err := e.Search(context.Background(), rec, SearchInput{Query: "q"}, fetch.New(nil).NewSession()); err != nil {
 		t.Fatal(err)
 	}
 	failed := rec.all(EventPassagesFailed)
@@ -288,7 +288,7 @@ func TestRankingRefinesHeadFirst(t *testing.T) {
 	e := newEngine(provider, wordScorer{}, Config{Sources: 5, FetchDeadline: 5 * time.Second,
 		Refine: slowRanker{delay: time.Millisecond, calls: &calls, mu: &sync.Mutex{}}, RefineParallel: 2, RefineDeadline: 5 * time.Second})
 	rec := &recorder{}
-	if err := e.Search(context.Background(), rec, SearchInput{Query: "hauteur tour eiffel"}, fetch.New(nil).NewSession()); err != nil {
+	if _, err := e.Search(context.Background(), rec, SearchInput{Query: "hauteur tour eiffel"}, fetch.New(nil).NewSession()); err != nil {
 		t.Fatal(err)
 	}
 	final := finalRanking(t, rec)
@@ -321,7 +321,7 @@ func TestRankingStopsAtDeadline(t *testing.T) {
 		Refine: slowRanker{delay: time.Hour, calls: &calls, mu: &sync.Mutex{}}, RefineParallel: 1, RefineDeadline: 200 * time.Millisecond})
 	rec := &recorder{}
 	start := time.Now()
-	if err := e.Search(context.Background(), rec, SearchInput{Query: "hauteur tour eiffel"}, fetch.New(nil).NewSession()); err != nil {
+	if _, err := e.Search(context.Background(), rec, SearchInput{Query: "hauteur tour eiffel"}, fetch.New(nil).NewSession()); err != nil {
 		t.Fatal(err)
 	}
 	if elapsed := time.Since(start); elapsed > 3*time.Second {
@@ -337,7 +337,7 @@ func TestRankingWithoutRefine(t *testing.T) {
 	server := pages(t)
 	e := newEngine(fakeProvider{first: []string{server.URL + "/a"}}, wordScorer{}, Config{Sources: 3, FetchDeadline: 5 * time.Second})
 	rec := &recorder{}
-	if err := e.Search(context.Background(), rec, SearchInput{Query: "Gustave Eiffel ingénieurs"}, fetch.New(nil).NewSession()); err != nil {
+	if _, err := e.Search(context.Background(), rec, SearchInput{Query: "Gustave Eiffel ingénieurs"}, fetch.New(nil).NewSession()); err != nil {
 		t.Fatal(err)
 	}
 	final := finalRanking(t, rec)
@@ -383,7 +383,7 @@ func TestReadMajorityWaitsForWeightyEngines(t *testing.T) {
 	e := newEngine(provider, wordScorer{}, Config{Sources: 5, FetchDeadline: 5 * time.Second, ReadStart: ReadMajority,
 		Engines: []string{"fast", "slow"}, EngineWeights: map[string]float64{"fast": 0.5}})
 	rec := &recorder{}
-	if err := e.Search(context.Background(), rec, SearchInput{Query: "q"}, fetch.New(nil).NewSession()); err != nil {
+	if _, err := e.Search(context.Background(), rec, SearchInput{Query: "q"}, fetch.New(nil).NewSession()); err != nil {
 		t.Fatal(err)
 	}
 	raws := rec.all(EventResultsRaw)

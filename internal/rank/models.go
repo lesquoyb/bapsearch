@@ -28,6 +28,11 @@ func (r Rerank) Name() string {
 // Absolute implements Ranker.
 func (Rerank) Absolute() bool { return true }
 
+// Relevant implements Decider. Cross-encoders served by llama.cpp return
+// the raw logit of "relevant" (docs/refonte.md § 18, bloc 0): yes above 0,
+// where the probability passes one half.
+func (Rerank) Relevant(score float64) bool { return score >= 0 }
+
 // Parallelism implements Parallel: the scorer server's slots.
 func (r Rerank) Parallelism(ctx context.Context) int {
 	if s, ok := r.Scorer.(interface{ Slots(context.Context) int }); ok {
@@ -73,6 +78,9 @@ func (r Judge) Name() string {
 
 // Absolute implements Ranker.
 func (Judge) Absolute() bool { return true }
+
+// Relevant implements Decider: "yes" is at least as likely as "no".
+func (Judge) Relevant(score float64) bool { return score >= 0.5 }
 
 // Parallelism implements Parallel.
 func (r Judge) Parallelism(ctx context.Context) int {

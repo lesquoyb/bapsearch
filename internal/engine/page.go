@@ -30,6 +30,9 @@ type RankedPassage struct {
 	passages.Passage
 	Score float64 `json:"score"`
 	By    string  `json:"by"`
+	// Relevant is the decision of the ranker that placed it, if it makes
+	// one (see PassageRef).
+	Relevant *bool `json:"relevant,omitempty"`
 }
 
 // RankPage splits a document into passages and ranks them for a need, with
@@ -52,15 +55,7 @@ func (e *Engine) RankPage(ctx context.Context, doc *extract.Document, need strin
 	r := newRanker(ctx, e.cfg, need, discard{})
 	defer r.cancel()
 	r.add(ctx, split)
-	final := r.finish()
-	byIndex := make(map[int]passages.Passage, len(split))
-	for _, p := range split {
-		byIndex[p.Index] = p
-	}
-	out := make([]RankedPassage, 0, len(final.Ranking))
-	for _, ref := range final.Ranking {
-		out = append(out, RankedPassage{Passage: byIndex[ref.Index], Score: ref.Score, By: ref.By})
-	}
+	final, out := r.finish()
 	return out, final, ctx.Err()
 }
 

@@ -79,7 +79,8 @@ func searchStarter(manager *runs.Manager, e *engine.Engine, fetcher *fetch.Fetch
 			in.Language = language
 		}
 		return manager.Start(ctx, "search", in, func(ctx context.Context, run *runs.Run) error {
-			return e.Search(ctx, run, in, fetcher.NewSession())
+			_, err := e.Search(ctx, run, in, fetcher.NewSession())
+			return err
 		})
 	}
 }
