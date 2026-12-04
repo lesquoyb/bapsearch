@@ -20,6 +20,14 @@ searxng_url = "http://localhost:8888"
 engines = ["google cse", "yandex", "mwmbl", "fynd", "bing"]   # measured; varies by network
 language = "auto"
 
+# Engines that often return off-topic pages are heard half as much in the
+# fusion (unlisted engines weigh 1). Measured: with 4 pages read, pages
+# holding the answer went from 41 to 65 on the evaluation corpus.
+[search.weights]
+mwmbl = 0.5
+fynd = 0.5
+bing = 0.5
+
 # How result pages are read: the top `sources` results, all fetched under
 # one deadline (not per page). Measured on a real corpus: 3s keeps 72% of
 # the pages, 5s 78% (about all reachable ones).

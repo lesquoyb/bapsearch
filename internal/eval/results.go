@@ -169,6 +169,10 @@ func MeasureResultOrders(ctx context.Context, dir string, pages []CorpusPage, re
 			// their ranking signals.
 			fused := rank.Order(rank.RRF(len(list), identity, rank.Order(scores)))
 			record(order("rrf(search, "+ranker.Name()+")"), fused, took)
+			for _, fusion := range fusions {
+				combined := rank.Order(rank.RRF(len(list), fusion.fuse(list), rank.Order(scores)))
+				record(order("rrf("+fusion.Name+", "+ranker.Name()+")"), combined, took)
+			}
 		}
 		fmt.Fprintln(progress, strings.Join(line, ", "))
 	}

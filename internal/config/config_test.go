@@ -147,3 +147,31 @@ func TestRankSection(t *testing.T) {
 		}
 	}
 }
+
+func TestEngineWeights(t *testing.T) {
+	const generator = "[models.generator]\nbase_url = \"http://localhost:8081/v1\"\n"
+	cfg, err := Load(writeFile(t, generator))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Search.Weights["mwmbl"] != 0.5 || len(cfg.Search.Weights) != len(DefaultWeights()) {
+		t.Fatalf("default engines come with their weights: %v", cfg.Search.Weights)
+	}
+	cfg, err = Load(writeFile(t, generator+"[search]\nengines = [\"yandex\", \"bing\"]\n"))
+	if err != nil {
+		t.Fatalf("own engines must not inherit the default weights: %v", err)
+	}
+	if len(cfg.Search.Weights) != 0 {
+		t.Fatalf("own engines weigh 1 unless weighed: %v", cfg.Search.Weights)
+	}
+	cfg, err = Load(writeFile(t, generator+"[search.weights]\nbing = 0.2\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Search.Weights) != 1 || cfg.Search.Weights["bing"] != 0.2 {
+		t.Fatalf("a file's weights replace the defaults: %v", cfg.Search.Weights)
+	}
+	if _, err := Load(writeFile(t, generator+"[search.weights]\nqwant = 1\n")); err == nil || !strings.Contains(err.Error(), "qwant") {
+		t.Fatalf("a weight for an engine not queried is an error, got %v", err)
+	}
+}

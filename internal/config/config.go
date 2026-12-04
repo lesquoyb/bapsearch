@@ -157,6 +157,7 @@ func Defaults() Config {
 		Search: SearchConfig{
 			SearXNGURL: "http://localhost:8888",
 			Engines:    DefaultEngines(),
+			Weights:    DefaultWeights(),
 			Language:   "auto",
 		},
 		Read: ReadConfig{
@@ -189,6 +190,16 @@ func DefaultEngines() []string {
 	return []string{"google cse", "yandex", "mwmbl", "fynd", "bing"}
 }
 
+// DefaultWeights hear the default engines that often return off-topic pages
+// half as much (google cse and yandex had the expected answer in their
+// snippets for 97 % and 93 % of the evaluation questions, the others 33 %
+// at most). Measured on the evaluation corpus (docs/refonte.md § 18): with
+// 4 pages read per question, pages holding the answer go from 41 to 65;
+// weights taken from the measured rates do no better than this halving.
+func DefaultWeights() map[string]float64 {
+	return map[string]float64{"mwmbl": 0.5, "fynd": 0.5, "bing": 0.5}
+}
+
 // envOverrides is the complete list of environment variables honoured, so
 // nothing is read from the environment behind the config file's back.
 var envOverrides = map[string]func(*Config, string){
@@ -217,8 +228,14 @@ func EnvVars() []string {
 // environment apply), then the environment overrides, then validates.
 func Load(path string) (Config, error) {
 	cfg := Defaults()
+	// Weights go with the engine list: a file's weights replace the default
+	// ones (never merge with them), and a file's own engines weigh 1 unless
+	// it weighs them.
+	cfg.Search.Weights = nil
+	weightsDefined, enginesDefined := false, false
 	if path != "" {
 		meta, err := toml.DecodeFile(path, &cfg)
+		weightsDefined, enginesDefined = meta.IsDefined("search", "weights"), meta.IsDefined("search", "engines")
 		switch {
 		case errors.Is(err, os.ErrNotExist):
 			// No file: defaults + environment only.
@@ -243,6 +260,9 @@ func Load(path string) (Config, error) {
 				}
 			}
 		}
+	}
+	if !weightsDefined && !enginesDefined {
+		cfg.Search.Weights = DefaultWeights()
 	}
 	for name, apply := range envOverrides {
 		if value, ok := os.LookupEnv(name); ok {
