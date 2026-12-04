@@ -424,9 +424,9 @@ réécrit pour le seul nouvel état.
 **Pas encore validé** : Ollama et vLLM (aucune instance disponible ici) ; le
 choix du modèle de décision reste au bloc 2.
 
-### Bloc 1 — recherche, fetch, extraction, passages : en cours
+### Bloc 1 — recherche, fetch, extraction, passages : fait (commits `bf18128`, `005e3bc`, `c1aa5ec`)
 
-Livré (testé contre faux serveurs, `-race`) :
+Livré (testé contre faux serveurs, `-race`, puis mesuré sur corpus réel) :
 
 - **Recherche** (`internal/search`) : SearXNG interrogé **moteur par moteur
   en parallèle** ; chaque moteur qui répond publie la liste fusionnée par
@@ -457,9 +457,27 @@ Livré (testé contre faux serveurs, `-race`) :
 - **Budget des passages** (`Scorer.PassageBudget`) : limite d'entrée réelle −
   requête (comptée) − surcoût fixe de la paire (mesuré). Vérifié contre le
   vrai reranker : exact au token près (483 passe, 484 est refusé).
-- **`bapsearch eval engines`** : mesure chaque moteur sur le jeu d'évaluation
-  (taux de réponse, latences p50/p90, résultats, réponse dans les extraits,
-  apport au top 10).
+- **Moteur de recherche** (`internal/engine`) : une recherche de bout en
+  bout, sans LLM, en *run* événementiel. La lecture commence **dès le premier
+  moteur** : le top N de chaque liste fusionnée est téléchargé pendant que
+  les autres moteurs répondent encore (option `wait_for_all_engines` pour
+  attendre). Chaque page est extraite puis découpée dès son arrivée ; le
+  budget des passages est calculé en arrière-plan pendant la recherche.
+  Événements : `results.raw`, `results.done`, `page.fetched`, `page.failed`,
+  `page.extracted`, `page.unreadable`, `passages.ready`, `passages.failed`,
+  `pages.done` (lues, échouées, lisibles, passages, abandonnées à
+  l'échéance).
+- **`POST /api/search`** (202 + flux du run) et **`bapsearch search "…"`**
+  (événements en direct, puis chronologie).
+- **Outils de mesure** : `bapsearch eval engines` (chaque moteur : taux de
+  réponse, latences, réponse dans les extraits, apport au top 10) ;
+  `eval corpus` (recherche + téléchargement des top N de chaque question sous
+  une échéance large, pages et manifeste avec la durée de chaque page, donc
+  toute échéance plus courte se juge après coup) ; `eval extract` (rappel :
+  la réponse attendue, **présente dans le texte visible** de la page,
+  survit-elle à l'extraction ? bruit, temps) ; `eval passages` (découpage au
+  budget réel, **erreurs de taille** en scorant tout avec le vrai reranker,
+  rang du passage-réponse).
 
 Trouvé en route :
 
@@ -474,24 +492,84 @@ Trouvé en route :
 - go-trafilatura crée certains éléments sans code d'atome (listes, tableaux
   aplatis sans correction) et renvoie le titre comme « contenu » d'une page
   vide : les deux cas sont gérés et testés.
-- **Moteurs de recherche bloqués depuis cette machine** (SearXNG 2026.3.17,
-  image locale de mars, 32 questions, 13 moteurs) : duckduckgo et startpage
-  → captcha, google/qwant/mojeek → accès refusé, brave → trop de requêtes,
-  dès la **première** requête, conteneur neuf, HTTP/2 ou non. Seuls yandex
-  (78 % de réponses, réponse attendue dans les extraits pour 77 % des
-  questions) et bing (38 %) répondent. Premiers résultats : p50 1,0 s,
-  p90 1,9 s ; tous moteurs terminés : p50 1,5 s (borné par le délai de 3 s).
-  Cause non établie : image SearXNG vieille de 9 mois (les moteurs cassent
-  souvent) ou réputation de l'IP.
+- **Moteurs bloqués avec l'image SearXNG de mars** (2026.3.17) : duckduckgo
+  et startpage → captcha, google/qwant/mojeek → accès refusé, brave → trop de
+  requêtes, dès la première requête ; seuls yandex et bing répondaient.
+  **Avec l'image 2026.12.3**, mesurés depuis cette machine (32 questions,
+  25 moteurs essayés) :
 
-Reste à faire :
+  | moteur | réponses | p50 | p90 | réponse dans les extraits | apport au top 10 |
+  |---|---|---|---|---|---|
+  | google cse | 100 % | 0,9 s | 1,9 s | 97 % | 125 |
+  | yandex | 100 % | 1,5 s | 2,4 s | 93 % | 106 |
+  | mwmbl | 84 % | 0,8 s | 1,6 s | 33 % | 66 |
+  | fynd | 78 % | 1,2 s | 2,1 s | 20 % | 42 |
+  | bing | 41 % | 1,0 s | 1,9 s | 10 % | 36 |
+  | brave | 19 % | — | — | 13 % | suspendu (trop de requêtes) |
+  | les 19 autres | ~0 % | — | — | — | captcha, accès refusé, erreurs |
 
-- Décider de la source de résultats (voir ci-dessus) et fixer les moteurs
-  par défaut sur mesure.
-- Corpus réel (résultats des 32 questions) : taux de succès du fetch,
-  comparaison des extracteurs (rappel : la réponse attendue, présente dans la
-  page, survit-elle à l'extraction ? bruit, temps), **zéro erreur de taille**
-  en scorant tous les passages avec le vrai reranker, temps par étape.
-- Assembler le pipeline en *run* (événements `results.raw`,
-  `page.fetched`/`page.failed`, `passages.ready`) avec l'échéance de fetch.
+  Moteurs par défaut : **google cse, yandex, mwmbl, fynd, bing**. Avec eux :
+  aucune question sans résultat, **premiers résultats p50 300 ms, p90
+  360 ms**, tous moteurs terminés p50 0,8 s, p90 1,7 s. google cse se fait
+  limiter (« too many requests ») après des rafales de mesures ; SearXNG le
+  suspend alors (1 h par défaut) : les quatre autres suffisent pour qu'aucune
+  question ne reste sans résultat.
+- Réglage SearXNG : `ban_time_on_fail: 0` — un délai dépassé ne retire plus
+  un moteur des requêtes suivantes (bapsearch n'attend jamais un moteur
+  lent) ; un captcha ou un refus d'accès garde sa suspension (ne pas marteler
+  un moteur qui bloque, ni dégrader la réputation de l'IP).
+
+**Mesures sur corpus réel** (30 questions à réponse + 2 sans réponse, top 8
+de chaque question, 240 pages, `data/eval-corpus`, non versionné) :
+
+- **Fetch** : 188 pages sur 240 (78 %). Échecs : 39 bloquées (403, défis
+  anti-robot), 7 erreurs HTTP, 2 réseau, 4 hors délai à 15 s. Durée des pages
+  obtenues : p50 1,3 s, p90 2,7 s, max 10 s. Une échéance de 1 s garderait
+  29 % des pages, 2 s 59 %, **3 s 72 %, 5 s 78 %** (≈ tout ce qui est
+  atteignable), 10 s 78 %. Défaut actuel : 4 s (choix ouvert ci-dessous).
+- **Extraction** (188 pages) :
+
+  | extracteur | pages avec contenu | rappel | temps p50 / p90 | bruit (marqueurs) |
+  |---|---|---|---|---|
+  | **trafilatura** | 98 % | 95,9 % (70/73) | 7,6 / 21 ms | **67** |
+  | trafilatura-fallback | 97 % | 94,5 % (69/73) | 13 / 40 ms | 73 |
+  | trafilatura-recall | 98 % | **97,3 % (71/73)** | 7,5 / 23 ms | 82 |
+  | readability | 89 % | 89,0 % (65/73) | 5,1 / 18 ms | 94 |
+
+  Le rappel est mesuré sur les 73 pages dont le texte visible contient la
+  réponse attendue. go-trafilatura retenu (in-process, plus de sidecar
+  Python) ; readability est derrière sur tout sauf la vitesse.
+  trafilatura-recall gagne une page sur 73 contre 22 % de bruit en plus :
+  défaut **trafilatura**, choix ouvert.
+- **Passages** (trafilatura, budget réel du reranker bge-reranker-v2-m3 :
+  488 à 502 tokens selon la question) : 184 pages → 1 808 passages, **zéro
+  erreur de taille** en les scorant tous avec le vrai reranker. Taille p50
+  236, p90 461, max 497 tokens. Découpage (comptage exact `/tokenize` compris)
+  : p50 10 ms, p90 70 ms par page — hors du chemin critique.
+- **Rang du passage-réponse** (28 questions à réponse ; pour 4, aucun passage
+  ne contient la réponse : la recherche ou la lecture l'a manquée) : ordre de
+  recherche hit@1 7/28, MRR 0,41 ; **reranker sur tous les passages hit@1
+  22/28, MRR 0,81** (22 sur les 24 rattrapables). Mais **38 s par question
+  (p50), 89 s (p90), 4 min 26 (max)** sur ce CPU (8 threads, FP16, ~350
+  tokens/s) : inutilisable tel quel sur le chemin critique. D'où le
+  classement en deux étages du bloc 2.
+
+**Choix ouverts du bloc 1** (implémentés, défaut provisoire, à trancher) :
+
+1. **Échéance de lecture** (`read.deadline`) : 3 s (72 % des pages), **4 s
+   (défaut)** ou 5 s (78 %, ≈ tout l'atteignable). Chaque seconde de plus
+   retarde d'autant le pire cas de la réponse.
+2. **Extracteur** (`read.extractor`) : **trafilatura** (moins de bruit) ou
+   trafilatura-recall (+1 page sur 73, +22 % de bruit).
+3. **yandex** est le seul moteur, avec google cse, à répondre à 100 % : le
+   garder par défaut malgré sa politique de confidentialité ? (Le retirer
+   laisse google cse seul fiable, et il se fait limiter.)
+4. **Wikipedia / Wikidata** demandent une URL de contact (politique de leur
+   API) : `SEARXNG_CONTACT_URL` est à renseigner par l'utilisateur, je n'ai
+   rien mis de personnel. Les ajouter aux moteurs une fois renseignée.
+5. **Sans scorer (niveau 0)**, les passages n'ont pas encore de taille : le
+   budget vient du reranker. Options : budget dérivé du contexte du
+   générateur (contexte ÷ nombre de sources, chaque source a sa part), ou
+   sections naturelles découpées seulement au-delà du contexte entier. Le
+   moteur le dit aujourd'hui par `passages.failed`.
 

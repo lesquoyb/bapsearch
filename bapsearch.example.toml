@@ -20,6 +20,23 @@ searxng_url = "http://localhost:8888"
 engines = ["google cse", "yandex", "mwmbl", "fynd", "bing"]   # measured; varies by network
 language = "auto"
 
+# How result pages are read: the top `sources` results, all fetched under
+# one deadline (not per page). Measured on a real corpus: 3s keeps 72% of
+# the pages, 5s 78% (about all reachable ones).
+[read]
+sources = 8
+deadline = "4s"
+extractor = "trafilatura"     # trafilatura-recall: +1 page in 73 kept, more noise
+
+# How passages are ordered: BM25 orders every passage as pages arrive, then
+# the decision model (or the generator as a yes/no judge) rescores the best
+# ones, head first, until `deadline` after the last page.
+[rank]
+cheap = "bm25"                # or bm25-trunc5 (words cut to 5 letters)
+# refine = "rerank"           # default with [models.scorer]; "judge" or "none"
+deadline = "2s"
+# instruction = ""            # given to the decision model with the question
+
 # The model that writes (answers, reformulations). Required.
 # base_url is the OpenAI API base, version path included.
 [models.generator]
