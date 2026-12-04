@@ -40,6 +40,15 @@ type CorpusPage struct {
 // ManifestName is the corpus manifest file.
 const ManifestName = "manifest.jsonl"
 
+// ResultsName holds every question's full fused result list.
+const ResultsName = "results.jsonl"
+
+// CorpusResults is one question's full result list, in search order.
+type CorpusResults struct {
+	Question string          `json:"question"`
+	Results  []search.Result `json:"results"`
+}
+
 // BuildCorpus searches every question, fetches its top results in parallel
 // under one deadline, and stores the pages and a manifest in dir. The
 // deadline should be generous: the manifest records each page's duration,
@@ -55,6 +64,12 @@ func BuildCorpus(ctx context.Context, provider search.Provider, fetcher *fetch.F
 	}
 	defer manifest.Close()
 	encoder := json.NewEncoder(manifest)
+	resultsFile, err := os.Create(filepath.Join(dir, ResultsName))
+	if err != nil {
+		return err
+	}
+	defer resultsFile.Close()
+	resultsEncoder := json.NewEncoder(resultsFile)
 
 	for index, q := range questions {
 		if index > 0 && pause > 0 {
@@ -73,6 +88,9 @@ func BuildCorpus(ctx context.Context, provider search.Provider, fetcher *fetch.F
 		if err != nil {
 			fmt.Fprintf(progress, "%-28s search failed: %v\n", q.ID, err)
 			continue
+		}
+		if err := resultsEncoder.Encode(CorpusResults{Question: q.ID, Results: outcome.Results}); err != nil {
+			return err
 		}
 		results := outcome.Results
 		if len(results) > top {
@@ -124,6 +142,34 @@ func BuildCorpus(ctx context.Context, provider search.Provider, fetcher *fetch.F
 			searchTime.Round(10*time.Millisecond), ok, len(pages))
 	}
 	return nil
+}
+
+// LoadResults reads every question's full result list (corpora built since
+// results.jsonl exists).
+func LoadResults(dir string) (map[string][]search.Result, error) {
+	file, err := os.Open(filepath.Join(dir, ResultsName))
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	out := map[string][]search.Result{}
+	reader := bufio.NewReader(file)
+	for {
+		line, err := reader.ReadBytes('\n')
+		if len(line) > 0 {
+			var entry CorpusResults
+			if err := json.Unmarshal(line, &entry); err != nil {
+				return nil, fmt.Errorf("%s: %w", ResultsName, err)
+			}
+			out[entry.Question] = entry.Results
+		}
+		if err == io.EOF {
+			return out, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
 }
 
 // LoadCorpus reads a corpus manifest.

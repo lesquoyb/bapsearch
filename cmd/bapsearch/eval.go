@@ -35,8 +35,10 @@ func runEval(args []string) error {
 		return evalPassages(args[1:])
 	case "rank":
 		return evalRank(args[1:])
+	case "results":
+		return evalResults(args[1:])
 	default:
-		return errors.New("unknown eval " + args[0] + " (want: engines, corpus, extract, passages, rank)")
+		return errors.New("unknown eval " + args[0] + " (want: engines, corpus, extract, passages, rank, results)")
 	}
 }
 
@@ -244,6 +246,61 @@ func evalRank(args []string) error {
 		})
 	}
 	study, err := eval.MeasureRanking(ctx, setup, pages, questions, os.Stdout)
+	if study != nil {
+		study.Print(os.Stdout)
+	}
+	return err
+}
+
+func evalResults(args []string) error {
+	flags := flag.NewFlagSet("eval results", flag.ContinueOnError)
+	configPath := flags.String("config", configDefault(), "configuration file ([models.scorer] for -rerank)")
+	questionsPath := flags.String("questions", "eval/questions.jsonl", "evaluation set")
+	dir := flags.String("dir", "data/eval-corpus", "corpus directory (built with results.jsonl)")
+	extractorName := flags.String("extractor", "trafilatura", "extractor (decides which pages hold the answer)")
+	cheapList := flags.String("cheap", "bm25,bm25-trunc5", "model-free rankers")
+	withRerank := flags.Bool("rerank", true, "also rank titles and snippets with the decision model")
+	sources := flags.Int("sources", 0, "pages read per question (default: read.sources)")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := config.Load(*configPath)
+	if err != nil {
+		return err
+	}
+	if *sources <= 0 {
+		*sources = cfg.Read.Sources
+	}
+	questions, err := eval.Load(*questionsPath)
+	if err != nil {
+		return err
+	}
+	pages, err := eval.LoadCorpus(*dir)
+	if err != nil {
+		return err
+	}
+	results, err := eval.LoadResults(*dir)
+	if err != nil {
+		return fmt.Errorf("%w (rebuild the corpus: eval corpus records every result list since block 2)", err)
+	}
+	extractor, err := extract.ByName(*extractorName)
+	if err != nil {
+		return err
+	}
+	var rankers []rank.Ranker
+	for _, name := range strings.Split(*cheapList, ",") {
+		ranker, err := rank.Cheap(strings.TrimSpace(name))
+		if err != nil {
+			return err
+		}
+		rankers = append(rankers, ranker)
+	}
+	if *withRerank && cfg.Models.Scorer.Enabled() {
+		rankers = append(rankers, rank.Rerank{Scorer: openai.NewScorer(cfg.Models.Scorer, nil), Instruction: cfg.Rank.Instruction})
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	study, err := eval.MeasureResultOrders(ctx, *dir, pages, results, questions, extractor, rankers, *sources, os.Stdout)
 	if study != nil {
 		study.Print(os.Stdout)
 	}

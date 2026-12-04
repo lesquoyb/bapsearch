@@ -399,13 +399,14 @@ func (c *passageCache) Close() error { return c.file.Close() }
 
 // get returns a page's passages for this budget; an unreadable page has none.
 func (c *passageCache) get(ctx context.Context, setup RankSetup, page CorpusPage, budget int) ([]passages.Passage, error) {
-	key := fmt.Sprintf("%s|%d", page.File, budget)
-	if cached, ok := c.entries[key]; ok {
-		return cached, nil
-	}
 	body, err := os.ReadFile(filepath.Join(setup.Dir, page.File))
 	if err != nil {
 		return nil, err
+	}
+	sum := sha256.Sum256(body)
+	key := fmt.Sprintf("%s|%x|%d", page.File, sum[:8], budget)
+	if cached, ok := c.entries[key]; ok {
+		return cached, nil
 	}
 	url := page.FinalURL
 	if url == "" {
