@@ -115,6 +115,27 @@ type Scorer interface {
 	PassageBudget(ctx context.Context, instruction, query string) (TokenCount, error)
 }
 
+// Judgement is a yes/no decision by a generator.
+type Judgement struct {
+	// Yes is the probability that the answer is yes, in [0, 1].
+	Yes float64
+	// FromLogprobs is true when Yes comes from the token probabilities; false
+	// when the server gave none and Yes is 1 or 0 from the answer text (0.5
+	// when the answer was neither).
+	FromLogprobs bool
+	// Answer is the token the model wrote.
+	Answer string
+	// PromptTokens as reported by the server (0 when not reported).
+	PromptTokens int
+}
+
+// Judge asks a generator a yes/no question and reads its first token.
+type Judge interface {
+	Judge(ctx context.Context, messages []Message) (Judgement, error)
+	// Slots is how many requests the server runs at once (0: unknown).
+	Slots(ctx context.Context) int
+}
+
 // ErrContextUnknown means the server does not report its context window and
 // none is configured. Callers must not guess.
 var ErrContextUnknown = errors.New("context window unknown: the server does not report it; set context_tokens for this model")

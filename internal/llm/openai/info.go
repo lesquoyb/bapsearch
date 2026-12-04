@@ -75,6 +75,22 @@ func (c *client) learnContext(tokens int, source string) {
 	c.infoMu.Unlock()
 }
 
+// Slots is how many requests the server runs at once: llama.cpp reports its
+// parallel slots in /props; other servers do not say (0).
+func (c *client) Slots(ctx context.Context) int {
+	target := c.root + "/props"
+	if c.cfg.Model != "" {
+		target += "?model=" + url.QueryEscape(c.cfg.Model)
+	}
+	var props struct {
+		TotalSlots int `json:"total_slots"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, target, nil, &props); err != nil {
+		return 0
+	}
+	return props.TotalSlots
+}
+
 func (c *client) llamaProps(ctx context.Context) (int, error) {
 	target := c.root + "/props"
 	if c.cfg.Model != "" {

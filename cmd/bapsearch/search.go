@@ -20,6 +20,8 @@ import (
 	"github.com/lesquoyb/bapsearch/internal/fetch"
 	"github.com/lesquoyb/bapsearch/internal/llm"
 	"github.com/lesquoyb/bapsearch/internal/llm/openai"
+	"github.com/lesquoyb/bapsearch/internal/passages"
+	"github.com/lesquoyb/bapsearch/internal/rank"
 	"github.com/lesquoyb/bapsearch/internal/runs"
 	"github.com/lesquoyb/bapsearch/internal/search"
 	"github.com/lesquoyb/bapsearch/internal/store"
@@ -36,11 +38,26 @@ func buildEngine(cfg config.Config) (*engine.Engine, *fetch.Fetcher, error) {
 	if cfg.Models.Scorer.Enabled() {
 		scorer = openai.NewScorer(cfg.Models.Scorer, nil)
 	}
+	cheap, err := rank.Cheap(cfg.Rank.Cheap)
+	if err != nil {
+		return nil, nil, fmt.Errorf("rank.cheap: %w", err)
+	}
+	var refine rank.Ranker
+	switch cfg.Rank.RefineModel(cfg.Models.Scorer) {
+	case "rerank":
+		refine = rank.Rerank{Scorer: scorer, Instruction: cfg.Rank.Instruction}
+	case "judge":
+		refine = rank.Judge{Model: openai.NewGenerator(cfg.Models.Generator, nil)}
+	}
 	fetcher := fetch.New(nil)
 	e := engine.New(search.NewSearXNG(cfg.Search.SearXNGURL, cfg.Search.Engines, nil), fetcher, extractor, scorer, engine.Config{
 		Sources:           cfg.Read.Sources,
 		FetchDeadline:     cfg.Read.Deadline.Duration,
 		WaitForAllEngines: cfg.Read.WaitForAllEngines,
+		Instruction:       cfg.Rank.Instruction,
+		Cheap:             cheap,
+		Refine:            refine,
+		RefineDeadline:    cfg.Rank.Deadline.Duration,
 	})
 	return e, fetcher, nil
 }
@@ -103,6 +120,7 @@ func runSearch(args []string) error {
 		return err
 	}
 	var all []events.Event
+	printer := &eventPrinter{passages: map[string]passages.Passage{}}
 	for {
 		batch, err := cursor.Next(ctx)
 		for _, event := range batch {
@@ -111,7 +129,7 @@ func runSearch(args []string) error {
 				line, _ := json.Marshal(event)
 				fmt.Println(string(line))
 			} else {
-				printEvent(all[0].At, event)
+				printer.print(all[0].At, event)
 			}
 		}
 		if errors.Is(err, io.EOF) {
@@ -133,8 +151,15 @@ func runSearch(args []string) error {
 	return nil
 }
 
-// printEvent writes a one-line human summary of an event.
-func printEvent(start time.Time, event events.Event) {
+// eventPrinter writes a one-line human summary of each event; it keeps the
+// passages to show the text of the best ones.
+type eventPrinter struct {
+	passages map[string]passages.Passage
+}
+
+func passageKey(url string, index int) string { return fmt.Sprintf("%s#%d", url, index) }
+
+func (pr *eventPrinter) print(start time.Time, event events.Event) {
 	elapsed := event.At.Sub(start).Round(time.Millisecond)
 	var summary string
 	switch event.Type {
@@ -172,6 +197,31 @@ func printEvent(start time.Time, event events.Event) {
 		var p engine.PassagesReady
 		json.Unmarshal(event.Data, &p)
 		summary = fmt.Sprintf("%s: %d passages ≤ %d tokens (%d ms)", p.URL, len(p.Passages), p.Budget, p.DurationMS)
+		for _, passage := range p.Passages {
+			pr.passages[passageKey(p.URL, passage.Index)] = passage
+		}
+	case engine.EventPassagesScored:
+		var p engine.PassagesScored
+		json.Unmarshal(event.Data, &p)
+		summary = fmt.Sprintf("%s: %d passages (%d ms)", p.Ranker, len(p.Scores), p.DurationMS)
+	case engine.EventPassagesRanked:
+		var p engine.PassagesRanked
+		json.Unmarshal(event.Data, &p)
+		summary = fmt.Sprintf("%d passages, %d refined", len(p.Ranking), p.Refined)
+		if !p.Final {
+			break
+		}
+		summary += fmt.Sprintf(", %d not reached (final)", p.Unrefined)
+		for i, ref := range p.Ranking {
+			if i == 3 {
+				break
+			}
+			text := strings.Join(strings.Fields(pr.passages[passageKey(ref.URL, ref.Index)].Body), " ")
+			if runes := []rune(text); len(runes) > 140 {
+				text = string(runes[:140]) + "…"
+			}
+			summary += fmt.Sprintf("\n%26s%d. [%s %.3f] %s#%d\n%29s%s", "", i+1, ref.By, ref.Score, ref.URL, ref.Index, "", text)
+		}
 	default:
 		summary = string(event.Data)
 		if len(summary) > 160 {

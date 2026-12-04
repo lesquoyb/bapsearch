@@ -1,6 +1,10 @@
 package eval
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+	"time"
+)
 
 func TestRepositoryEvalSetIsValid(t *testing.T) {
 	questions, err := Load("../../eval/questions.jsonl")
@@ -36,5 +40,21 @@ func TestMatches(t *testing.T) {
 	}
 	if !(Question{ExpectAll: []string{"page", "brin"}}).Matches("Larry Page and Sergey Brin") {
 		t.Fatal("expect_all alone should match")
+	}
+}
+
+func TestStageRefinesHeadOnly(t *testing.T) {
+	cheap := []int{2, 0, 1, 3}
+	scores := []float64{0.9, 0.1, 0.2, 0.8}
+	costs := []time.Duration{time.Second, time.Second, time.Second, time.Second}
+	order, took := stage(cheap, scores, costs, 2)
+	if want := []int{0, 2, 1, 3}; !reflect.DeepEqual(order, want) {
+		t.Fatalf("order = %v, want %v", order, want)
+	}
+	if took != 2*time.Second {
+		t.Fatalf("took = %v, want the two head passages", took)
+	}
+	if order, _ := stage(cheap, scores, costs, 10); !reflect.DeepEqual(order, []int{0, 3, 2, 1}) {
+		t.Fatalf("head larger than the list: order = %v", order)
 	}
 }

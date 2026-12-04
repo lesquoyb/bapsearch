@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/lesquoyb/bapsearch/internal/extract"
 	"github.com/lesquoyb/bapsearch/internal/fetch"
 	"github.com/lesquoyb/bapsearch/internal/llm/openai"
+	"github.com/lesquoyb/bapsearch/internal/rank"
 	"github.com/lesquoyb/bapsearch/internal/search"
 )
 
@@ -30,8 +33,10 @@ func runEval(args []string) error {
 		return evalExtract(args[1:])
 	case "passages":
 		return evalPassages(args[1:])
+	case "rank":
+		return evalRank(args[1:])
 	default:
-		return errors.New("unknown eval " + args[0] + " (want: engines, corpus, extract, passages)")
+		return errors.New("unknown eval " + args[0] + " (want: engines, corpus, extract, passages, rank)")
 	}
 }
 
@@ -166,6 +171,82 @@ func evalPassages(args []string) error {
 	scorer := openai.NewScorer(cfg.Models.Scorer, nil)
 	study, err := eval.MeasurePassages(ctx, *dir, pages, questions, extractor, scorer, *instruction, os.Stdout)
 	study.Print(os.Stdout)
+	return err
+}
+
+func evalRank(args []string) error {
+	flags := flag.NewFlagSet("eval rank", flag.ContinueOnError)
+	configPath := flags.String("config", configDefault(), "configuration file ([models.scorer] sizes passages; [models.generator] judges with -judge)")
+	questionsPath := flags.String("questions", "eval/questions.jsonl", "evaluation set")
+	dir := flags.String("dir", "data/eval-corpus", "corpus directory")
+	extractorName := flags.String("extractor", "trafilatura", "extractor")
+	instruction := flags.String("instruction", "", "rerank instruction (empty: the question alone)")
+	cheapList := flags.String("cheap", "bm25,bm25-trunc5", "cheap rankers: bm25, bm25-truncN")
+	heads := flags.String("heads", "5,10,20,40", "head sizes a costly ranker refines")
+	rerank := flags.String("rerank", "full", "decision model: full (every passage and heads), heads, off")
+	judge := flags.String("judge", "off", "generator yes/no: heads, full, off")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := config.Load(*configPath)
+	if err != nil {
+		return err
+	}
+	if !cfg.Models.Scorer.Enabled() {
+		return errors.New("eval rank needs [models.scorer]: passages are sized for it")
+	}
+	questions, err := eval.Load(*questionsPath)
+	if err != nil {
+		return err
+	}
+	pages, err := eval.LoadCorpus(*dir)
+	if err != nil {
+		return err
+	}
+	extractor, err := extract.ByName(*extractorName)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	scorer := openai.NewScorer(cfg.Models.Scorer, nil)
+	setup := eval.RankSetup{Dir: *dir, Extractor: extractor, Sizer: scorer, Instruction: *instruction}
+	for _, name := range strings.Split(*cheapList, ",") {
+		ranker, err := rank.Cheap(strings.TrimSpace(name))
+		if err != nil {
+			return err
+		}
+		setup.Cheap = append(setup.Cheap, ranker)
+	}
+	for _, head := range strings.Split(*heads, ",") {
+		n, err := strconv.Atoi(strings.TrimSpace(head))
+		if err != nil || n <= 0 {
+			return fmt.Errorf("bad head size %q", head)
+		}
+		setup.Heads = append(setup.Heads, n)
+	}
+	label := "rerank"
+	if *instruction != "" {
+		label = "rerank+instruction"
+	}
+	if mode := *rerank; mode != "off" {
+		setup.Costly = append(setup.Costly, eval.Costly{Ranker: rank.Rerank{Scorer: scorer, Instruction: *instruction, Label: label}, Full: mode == "full"})
+	}
+	if mode := *judge; mode != "off" {
+		generator := openai.NewGenerator(cfg.Models.Generator, nil)
+		info, err := generator.Info(ctx)
+		if err != nil {
+			return fmt.Errorf("judge: %w", err)
+		}
+		setup.Costly = append(setup.Costly, eval.Costly{
+			Ranker: rank.Judge{Model: generator, Label: "judge:" + info.Model},
+			Full:   mode == "full",
+		})
+	}
+	study, err := eval.MeasureRanking(ctx, setup, pages, questions, os.Stdout)
+	if study != nil {
+		study.Print(os.Stdout)
+	}
 	return err
 }
 

@@ -22,6 +22,7 @@ type Config struct {
 	Server ServerConfig `toml:"server"`
 	Search SearchConfig `toml:"search"`
 	Read   ReadConfig   `toml:"read"`
+	Rank   RankConfig   `toml:"rank"`
 	Models ModelsConfig `toml:"models"`
 }
 
@@ -57,6 +58,36 @@ type ReadConfig struct {
 	// WaitForAllEngines starts reading only once every engine answered,
 	// instead of reading the first engines' top results at once.
 	WaitForAllEngines bool `toml:"wait_for_all_engines"`
+}
+
+// RankConfig is how passages are ordered: a model-free ranker orders every
+// passage as pages arrive, then a model refines the head of that order for
+// as long as the deadline allows.
+type RankConfig struct {
+	// Cheap is the model-free ranker: "bm25" (default) or "bm25-truncN"
+	// (words cut to N letters, a language-agnostic stemmer).
+	Cheap string `toml:"cheap"`
+	// Refine is the model that rescores the head: "rerank" (the decision
+	// model, [models.scorer]), "judge" (the generator answering yes/no) or
+	// "none". Empty: rerank when a scorer is configured, else none.
+	Refine string `toml:"refine"`
+	// Deadline is how long refining may go on once every page is settled;
+	// passages it has not reached keep the cheap order.
+	Deadline Duration `toml:"deadline"`
+	// Instruction is given to the decision model with the question (empty:
+	// the question alone).
+	Instruction string `toml:"instruction"`
+}
+
+// RefineModel resolves Refine's default.
+func (r RankConfig) RefineModel(scorer Endpoint) string {
+	if r.Refine == "" {
+		if scorer.Enabled() {
+			return "rerank"
+		}
+		return "none"
+	}
+	return r.Refine
 }
 
 // Duration is a time.Duration written as "4s" in the TOML file.
@@ -128,6 +159,10 @@ func Defaults() Config {
 			Sources:   8,
 			Deadline:  Duration{4 * time.Second},
 			Extractor: "trafilatura",
+		},
+		Rank: RankConfig{
+			Cheap:    "bm25",
+			Deadline: Duration{2 * time.Second},
 		},
 		Models: ModelsConfig{
 			Generator: Endpoint{
@@ -243,6 +278,18 @@ func (c Config) Validate() error {
 	}
 	if !c.Models.Generator.Enabled() {
 		problems = append(problems, "models.generator.base_url is required (e.g. http://localhost:8080/v1)")
+	}
+	switch c.Rank.RefineModel(c.Models.Scorer) {
+	case "none", "judge":
+	case "rerank":
+		if !c.Models.Scorer.Enabled() {
+			problems = append(problems, "rank.refine = \"rerank\" needs [models.scorer]")
+		}
+	default:
+		problems = append(problems, fmt.Sprintf("rank.refine %q is not one of rerank, judge, none", c.Rank.Refine))
+	}
+	if c.Rank.Deadline.Duration < 0 {
+		problems = append(problems, "rank.deadline must not be negative")
 	}
 	for name, endpoint := range map[string]Endpoint{"generator": c.Models.Generator, "scorer": c.Models.Scorer} {
 		if !endpoint.Enabled() {

@@ -223,3 +223,128 @@ func TestNoScorerSaysWhy(t *testing.T) {
 		t.Fatalf("passages.failed = %+v", failed)
 	}
 }
+
+// slowRanker scores by a fixed per-call delay; passages mentioning
+// "Gustave" score high.
+type slowRanker struct {
+	delay time.Duration
+	calls *int32
+	mu    *sync.Mutex
+}
+
+func (s slowRanker) Name() string   { return "slow" }
+func (s slowRanker) Absolute() bool { return true }
+func (s slowRanker) Score(ctx context.Context, need string, docs []string) ([]float64, error) {
+	s.mu.Lock()
+	*s.calls++
+	s.mu.Unlock()
+	select {
+	case <-time.After(s.delay):
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	scores := make([]float64, len(docs))
+	for i, doc := range docs {
+		if strings.Contains(doc, "Gustave") {
+			scores[i] = 10
+		}
+	}
+	return scores, nil
+}
+
+func finalRanking(t *testing.T, rec *recorder) PassagesRanked {
+	t.Helper()
+	ranked := rec.all(EventPassagesRanked)
+	if len(ranked) == 0 {
+		t.Fatal("no passages.ranked event")
+	}
+	last := ranked[len(ranked)-1].data.(PassagesRanked)
+	if !last.Final {
+		t.Fatalf("the last ranking must be final: %+v", last)
+	}
+	for _, event := range ranked[:len(ranked)-1] {
+		if event.data.(PassagesRanked).Final {
+			t.Fatal("only the last ranking is final")
+		}
+	}
+	rec.mu.Lock()
+	lastIndex := -1
+	for i, event := range rec.events {
+		if event.kind == EventPassagesRanked {
+			lastIndex = i
+		}
+	}
+	rec.mu.Unlock()
+	if done := rec.index(EventPagesDone); done < 0 || done > lastIndex {
+		t.Fatalf("the final ranking follows pages.done (pages.done at %d, final at %d)", done, lastIndex)
+	}
+	return last
+}
+
+func TestRankingRefinesHeadFirst(t *testing.T) {
+	server := pages(t)
+	provider := fakeProvider{first: []string{server.URL + "/a", server.URL + "/b"}}
+	var calls int32
+	e := newEngine(provider, wordScorer{}, Config{Sources: 5, FetchDeadline: 5 * time.Second,
+		Refine: slowRanker{delay: time.Millisecond, calls: &calls, mu: &sync.Mutex{}}, RefineParallel: 2, RefineDeadline: 5 * time.Second})
+	rec := &recorder{}
+	if err := e.Search(context.Background(), rec, SearchInput{Query: "hauteur tour eiffel"}, fetch.New(nil).NewSession()); err != nil {
+		t.Fatal(err)
+	}
+	final := finalRanking(t, rec)
+	total := 0
+	for _, event := range rec.all(EventPassagesReady) {
+		total += len(event.data.(PassagesReady).Passages)
+	}
+	if len(final.Ranking) != total || final.Refined != total || final.Unrefined != 0 {
+		t.Fatalf("with time to spare every passage is refined: %+v (total %d)", final, total)
+	}
+	if first := final.Ranking[0]; first.By != "slow" || first.Score != 10 {
+		t.Fatalf("the refined best passage must lead: %+v", final.Ranking)
+	}
+	if rec.index(EventPassagesScored) < 0 {
+		t.Fatal("no passages.scored event")
+	}
+	// Each passages.scored batch holds at most RefineParallel passages.
+	for _, event := range rec.all(EventPassagesScored) {
+		if n := len(event.data.(PassagesScored).Scores); n == 0 || n > 2 {
+			t.Fatalf("batch of %d passages", n)
+		}
+	}
+}
+
+func TestRankingStopsAtDeadline(t *testing.T) {
+	server := pages(t)
+	provider := fakeProvider{first: []string{server.URL + "/a", server.URL + "/b"}}
+	var calls int32
+	e := newEngine(provider, wordScorer{}, Config{Sources: 5, FetchDeadline: 5 * time.Second,
+		Refine: slowRanker{delay: time.Hour, calls: &calls, mu: &sync.Mutex{}}, RefineParallel: 1, RefineDeadline: 200 * time.Millisecond})
+	rec := &recorder{}
+	start := time.Now()
+	if err := e.Search(context.Background(), rec, SearchInput{Query: "hauteur tour eiffel"}, fetch.New(nil).NewSession()); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("refining must stop at its deadline, took %s", elapsed)
+	}
+	final := finalRanking(t, rec)
+	if final.Refined != 0 || final.Unrefined != len(final.Ranking) || final.Ranking[0].By != "bm25" {
+		t.Fatalf("nothing refined in time: the cheap order stands, got %+v", final)
+	}
+}
+
+func TestRankingWithoutRefine(t *testing.T) {
+	server := pages(t)
+	e := newEngine(fakeProvider{first: []string{server.URL + "/a"}}, wordScorer{}, Config{Sources: 3, FetchDeadline: 5 * time.Second})
+	rec := &recorder{}
+	if err := e.Search(context.Background(), rec, SearchInput{Query: "Gustave Eiffel ingénieurs"}, fetch.New(nil).NewSession()); err != nil {
+		t.Fatal(err)
+	}
+	final := finalRanking(t, rec)
+	if final.Refined != 0 || final.Unrefined != 0 || !strings.Contains(final.Ranking[0].By, "bm25") {
+		t.Fatalf("final = %+v", final)
+	}
+	if rec.index(EventPassagesScored) >= 0 {
+		t.Fatal("no refining ranker: no passages.scored")
+	}
+}

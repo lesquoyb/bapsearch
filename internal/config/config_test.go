@@ -117,3 +117,33 @@ base_url = "http://localhost:8081/v1"
 		t.Fatal("a bad duration must be an error")
 	}
 }
+
+func TestRankSection(t *testing.T) {
+	const generator = "[models.generator]\nbase_url = \"http://localhost:8081/v1\"\n"
+	cfg, err := Load(writeFile(t, generator))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Rank.Cheap != "bm25" || cfg.Rank.RefineModel(cfg.Models.Scorer) != "none" {
+		t.Fatalf("without a scorer, ranking is BM25 alone: %+v", cfg.Rank)
+	}
+	cfg, err = Load(writeFile(t, generator+"[models.scorer]\nbase_url = \"http://localhost:8082/v1\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Rank.RefineModel(cfg.Models.Scorer) != "rerank" {
+		t.Fatalf("with a scorer, it refines by default: %+v", cfg.Rank)
+	}
+	cfg, err = Load(writeFile(t, generator+"[rank]\nrefine = \"judge\"\ndeadline = \"1500ms\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Rank.RefineModel(cfg.Models.Scorer) != "judge" || cfg.Rank.Deadline.Seconds() != 1.5 {
+		t.Fatalf("rank = %+v", cfg.Rank)
+	}
+	for _, bad := range []string{"[rank]\nrefine = \"rerank\"\n", "[rank]\nrefine = \"embeddings\"\n", "[rank]\ndeadline = \"-1s\"\n"} {
+		if _, err := Load(writeFile(t, generator+bad)); err == nil || !strings.Contains(err.Error(), "rank.") {
+			t.Fatalf("%q: want a rank error, got %v", bad, err)
+		}
+	}
+}

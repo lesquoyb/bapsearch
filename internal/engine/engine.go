@@ -17,6 +17,7 @@ import (
 	"github.com/lesquoyb/bapsearch/internal/fetch"
 	"github.com/lesquoyb/bapsearch/internal/llm"
 	"github.com/lesquoyb/bapsearch/internal/passages"
+	"github.com/lesquoyb/bapsearch/internal/rank"
 	"github.com/lesquoyb/bapsearch/internal/search"
 )
 
@@ -51,6 +52,15 @@ type Config struct {
 	// Instruction is the scoring instruction passages are sized for
 	// (empty: the query alone).
 	Instruction string
+	// Cheap orders every passage as pages arrive (default BM25).
+	Cheap rank.Ranker
+	// Refine, optional, rescores the head of the cheap order: the decision
+	// model or the generator as judge. RefineParallel passages go per call
+	// (0: as many as the ranker's server runs at once); refining stops
+	// RefineDeadline after the last page is settled.
+	Refine         rank.Ranker
+	RefineParallel int
+	RefineDeadline time.Duration
 }
 
 // Engine runs searches.
@@ -145,8 +155,10 @@ func (e *Engine) Search(ctx context.Context, run Emitter, in SearchInput, sessio
 		return fmt.Errorf("engine: sources must be positive, got %d", sources)
 	}
 	budget := e.startBudget(ctx, in.Query)
+	ranking := newRanker(ctx, e.cfg, in.Query, run)
+	defer ranking.cancel()
 	r := &reader{engine: e, run: run, session: session, language: fetchLanguage(in.Language), budget: budget,
-		started: map[string]bool{}}
+		ranking: ranking, started: map[string]bool{}}
 	defer r.stopFetching()
 
 	outcome, err := e.search.Search(ctx, search.Query{Text: in.Query, Language: in.Language}, func(u search.Update) {
@@ -162,6 +174,7 @@ func (e *Engine) Search(ctx context.Context, run Emitter, in SearchInput, sessio
 	r.readTop(ctx, outcome.Results, sources)
 	r.wg.Wait()
 	run.Emit(EventPagesDone, r.summary())
+	ranking.finish()
 	return ctx.Err()
 }
 
@@ -195,6 +208,7 @@ type reader struct {
 	session  *fetch.Session
 	language string
 	budget   *budgetResult
+	ranking  *ranker
 
 	mu          sync.Mutex
 	started     map[string]bool
@@ -281,6 +295,7 @@ func (r *reader) read(ctx context.Context, rank int, url string) {
 	r.count(func(s *PagesDone) { s.Passages += len(split) })
 	r.run.Emit(EventPassagesReady, PassagesReady{URL: url, Budget: r.budget.tokens, Passages: split,
 		DurationMS: time.Since(start).Milliseconds()})
+	r.ranking.add(ctx, split)
 }
 
 func (r *reader) stopFetching() {
