@@ -27,8 +27,12 @@ type RankSetup struct {
 	Dir       string
 	Extractor extract.Extractor
 	// Sizer sizes passages: its PassageBudget for each question and its
-	// tokenizer, so every ranker sees the same passages, all of which fit it.
-	Sizer       llm.Scorer
+	// tokenizer, so every ranker sees the same passages, all of which fit it
+	// (the scorer, or the generator's context share at level 0).
+	Sizer passages.Sizer
+	// SizedFor names the sizer's model ("" for the scorer), keeping each
+	// tokenizer's splits apart in the cache.
+	SizedFor    string
 	Instruction string // the instruction passages are sized for
 	// Cheap rankers score every passage (BM25 variants).
 	Cheap []rank.Ranker
@@ -75,7 +79,11 @@ func MeasureRanking(ctx context.Context, setup RankSetup, pages []CorpusPage, qu
 		return nil, err
 	}
 	defer cache.Close()
-	split, err := openPassageCache(filepath.Join(setup.Dir, "passages-"+setup.Extractor.Name()+".jsonl"))
+	cacheName := "passages-" + setup.Extractor.Name()
+	if setup.SizedFor != "" {
+		cacheName += "-" + setup.SizedFor
+	}
+	split, err := openPassageCache(filepath.Join(setup.Dir, cacheName+".jsonl"))
 	if err != nil {
 		return nil, err
 	}

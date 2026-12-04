@@ -17,6 +17,7 @@ import (
 	"github.com/lesquoyb/bapsearch/internal/extract"
 	"github.com/lesquoyb/bapsearch/internal/fetch"
 	"github.com/lesquoyb/bapsearch/internal/llm/openai"
+	"github.com/lesquoyb/bapsearch/internal/passages"
 	"github.com/lesquoyb/bapsearch/internal/rank"
 	"github.com/lesquoyb/bapsearch/internal/search"
 )
@@ -189,6 +190,7 @@ func evalRank(args []string) error {
 	rerank := flags.String("rerank", "full", "decision model: full (every passage and heads), heads, off")
 	judge := flags.String("judge", "off", "generator yes/no: heads, full, off")
 	rerankLabel := flags.String("rerank-label", "rerank", "name of the decision model in the table and the score cache (one per model)")
+	sizeFor := flags.String("size-for", "scorer", "size passages for the scorer, or for the generator (level 0: context ÷ read.sources)")
 	judgeLabel := flags.String("judge-label", "", "name of the judge in the table and the score cache (default: judge:<served model>)")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -197,8 +199,8 @@ func evalRank(args []string) error {
 	if err != nil {
 		return err
 	}
-	if !cfg.Models.Scorer.Enabled() {
-		return errors.New("eval rank needs [models.scorer]: passages are sized for it")
+	if *sizeFor == "scorer" && !cfg.Models.Scorer.Enabled() {
+		return errors.New("eval rank -size-for scorer needs [models.scorer]")
 	}
 	questions, err := eval.Load(*questionsPath)
 	if err != nil {
@@ -215,7 +217,22 @@ func evalRank(args []string) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
 	scorer := openai.NewScorer(cfg.Models.Scorer, nil)
-	setup := eval.RankSetup{Dir: *dir, Extractor: extractor, Sizer: scorer, Instruction: *instruction}
+	var sizer passages.Sizer = scorer
+	sizedFor := ""
+	switch *sizeFor {
+	case "scorer":
+	case "generator":
+		generator := openai.NewGenerator(cfg.Models.Generator, nil)
+		sizer = passages.ContextShare{Generator: generator, Text: generator.TextCounter(), Pages: cfg.Read.Sources}
+		info, err := generator.Info(ctx)
+		if err != nil {
+			return err
+		}
+		sizedFor = "generator-" + strings.NewReplacer("/", "_", "\\", "_", ":", "_").Replace(info.Model)
+	default:
+		return fmt.Errorf("-size-for %q: want scorer or generator", *sizeFor)
+	}
+	setup := eval.RankSetup{Dir: *dir, Extractor: extractor, Sizer: sizer, SizedFor: sizedFor, Instruction: *instruction}
 	for _, name := range strings.Split(*cheapList, ",") {
 		ranker, err := rank.Cheap(strings.TrimSpace(name))
 		if err != nil {
