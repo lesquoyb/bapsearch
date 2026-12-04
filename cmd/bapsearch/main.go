@@ -50,6 +50,8 @@ func main() {
 		err = runTimeline(args)
 	case "eval":
 		err = runEval(args)
+	case "search":
+		err = runSearch(args)
 	case "version":
 		fmt.Println(version)
 	case "help", "-h", "--help":
@@ -69,7 +71,8 @@ func usage() {
   bapsearch [serve] [-config path]   run the server
   bapsearch check   [-config path]   verify the model servers
   bapsearch timeline [-config path] <run-id>   latency of each step of a run
-  bapsearch eval engines [flags]     measure each SearXNG engine on the evaluation set
+  bapsearch search [-config path] [-json] "query"   run one search, print its events and timeline
+  bapsearch eval engines|corpus|extract|passages [flags]   measurements on the evaluation set
   bapsearch version
 
 The configuration file defaults to bapsearch.toml (or $BAPSEARCH_CONFIG).
@@ -142,6 +145,11 @@ func serve(args []string) error {
 	bus := events.NewBus(st, logger)
 	manager := runs.NewManager(bus, st, logger)
 	server := api.New(bus, manager, logger)
+	searchEngine, fetcher, err := buildEngine(cfg)
+	if err != nil {
+		return err
+	}
+	server.EnableSearch(searchStarter(manager, searchEngine, fetcher, cfg.Search.Language))
 
 	// Cancelling baseCtx ends every request context, which closes open SSE
 	// streams at shutdown instead of waiting for them.

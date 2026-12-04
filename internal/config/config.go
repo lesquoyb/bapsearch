@@ -12,6 +12,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/BurntSushi/toml"
 )
@@ -20,6 +21,7 @@ import (
 type Config struct {
 	Server ServerConfig `toml:"server"`
 	Search SearchConfig `toml:"search"`
+	Read   ReadConfig   `toml:"read"`
 	Models ModelsConfig `toml:"models"`
 }
 
@@ -41,6 +43,37 @@ type SearchConfig struct {
 	// Language sent to SearXNG: "auto" lets it detect, or a code like "fr".
 	Language string `toml:"language"`
 }
+
+// ReadConfig is how result pages are read.
+type ReadConfig struct {
+	// Sources is how many top results are read per search.
+	Sources int `toml:"sources"`
+	// Deadline bounds the whole reading batch (not each page): pages not in
+	// by then are reported as abandoned.
+	Deadline Duration `toml:"deadline"`
+	// Extractor picks the content extractor: trafilatura (default),
+	// trafilatura-fallback, trafilatura-recall or readability.
+	Extractor string `toml:"extractor"`
+	// WaitForAllEngines starts reading only once every engine answered,
+	// instead of reading the first engines' top results at once.
+	WaitForAllEngines bool `toml:"wait_for_all_engines"`
+}
+
+// Duration is a time.Duration written as "4s" in the TOML file.
+type Duration struct{ time.Duration }
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (d *Duration) UnmarshalText(text []byte) error {
+	parsed, err := time.ParseDuration(string(text))
+	if err != nil {
+		return err
+	}
+	d.Duration = parsed
+	return nil
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (d Duration) MarshalText() ([]byte, error) { return []byte(d.Duration.String()), nil }
 
 // ModelsConfig lists the model endpoints. Only the generator is required;
 // without a scorer, ranking falls back to BM25 (no model at all).
@@ -90,6 +123,11 @@ func Defaults() Config {
 			SearXNGURL: "http://localhost:8888",
 			Engines:    DefaultEngines(),
 			Language:   "auto",
+		},
+		Read: ReadConfig{
+			Sources:   8,
+			Deadline:  Duration{4 * time.Second},
+			Extractor: "trafilatura",
 		},
 		Models: ModelsConfig{
 			Generator: Endpoint{
@@ -196,6 +234,12 @@ func (c Config) Validate() error {
 			problems = append(problems, fmt.Sprintf("search.engines lists %q twice", engine))
 		}
 		seenEngines[engine] = true
+	}
+	if c.Read.Sources <= 0 {
+		problems = append(problems, "read.sources must be positive")
+	}
+	if c.Read.Deadline.Duration <= 0 {
+		problems = append(problems, "read.deadline must be positive (e.g. \"4s\")")
 	}
 	if !c.Models.Generator.Enabled() {
 		problems = append(problems, "models.generator.base_url is required (e.g. http://localhost:8080/v1)")

@@ -1,6 +1,7 @@
 package extract
 
 import (
+	"bytes"
 	"strconv"
 	"strings"
 
@@ -280,4 +281,15 @@ func normalizeLines(text string) string {
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+// VisibleText is all the text a reader could see on the page, menus and
+// footers included: the reference against which extraction recall is
+// measured.
+func VisibleText(body []byte) (string, error) {
+	root, err := html.Parse(bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	return normalizeLines(collectText(root)), nil
 }

@@ -91,3 +91,29 @@ func TestGeneratorRequired(t *testing.T) {
 		t.Fatalf("expected a missing generator error, got %v", err)
 	}
 }
+
+func TestReadSection(t *testing.T) {
+	path := writeFile(t, `
+[read]
+sources = 5
+deadline = "2500ms"
+extractor = "readability"
+[search]
+engines = ["yandex", "bing"]
+[models.generator]
+base_url = "http://localhost:8081/v1"
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Read.Sources != 5 || cfg.Read.Deadline.Seconds() != 2.5 || cfg.Read.Extractor != "readability" {
+		t.Fatalf("read = %+v", cfg.Read)
+	}
+	if strings.Join(cfg.Search.Engines, ",") != "yandex,bing" {
+		t.Fatalf("engines must be replaced, not appended: %v", cfg.Search.Engines)
+	}
+	if _, err := Load(writeFile(t, "[read]\ndeadline = \"soon\"\n[models.generator]\nbase_url = \"http://x/v1\"\n")); err == nil {
+		t.Fatal("a bad duration must be an error")
+	}
+}
