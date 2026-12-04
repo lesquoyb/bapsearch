@@ -332,3 +332,14 @@ func fetchLanguage(language string) string {
 	}
 	return language
 }
+
+// Warm discovers, ahead of the first search, what passage sizing needs from
+// the model servers (context windows, the scorer's input limit, which is
+// probed with a real request): the first search then does not pay for it.
+func (e *Engine) Warm(ctx context.Context) error {
+	if e.sizer == nil {
+		return nil
+	}
+	_, err := e.sizer.PassageBudget(ctx, e.cfg.Instruction, "warm up")
+	return err
+}

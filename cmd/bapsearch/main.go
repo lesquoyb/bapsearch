@@ -155,6 +155,14 @@ func serve(args []string) error {
 	// streams at shutdown instead of waiting for them.
 	baseCtx, cancelBase := context.WithCancel(context.Background())
 	defer cancelBase()
+	go func() {
+		start := time.Now()
+		if err := searchEngine.Warm(baseCtx); err != nil {
+			logger.Warn("warm_up_failed", "error", err.Error(), "hint", "run bapsearch check")
+			return
+		}
+		logger.Info("warmed_up", "duration_ms", time.Since(start).Milliseconds())
+	}()
 	httpServer := &http.Server{
 		Addr:              cfg.Server.Addr,
 		Handler:           server.Handler(),
