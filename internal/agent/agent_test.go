@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lesquoyb/bapsearch/internal/engine"
 	"github.com/lesquoyb/bapsearch/internal/llm"
@@ -119,7 +120,10 @@ func TestPrepareKeepsRelevantPassages(t *testing.T) {
 	if budget.Sources[0].N != 1 || budget.Sources[0].URL != "https://a" || budget.Sources[1].N != 2 || budget.Sources[1].URL != "https://c" {
 		t.Fatalf("sources = %+v", budget.Sources)
 	}
-	user := prompt.Messages[1].Content
+	user := prompt.Messages[len(prompt.Messages)-1].Content
+	if len(prompt.Messages) != 2+len(Examples) || prompt.Messages[0].Content != SystemPrompt {
+		t.Fatalf("instructions, examples, then the question: %+v", prompt.Messages)
+	}
 	if !strings.Contains(user, "[1] Titre\nhttps://a\nla tour mesure 330 mètres") || !strings.Contains(user, "[2] Titre\nhttps://c") || strings.Contains(user, "hors sujet") {
 		t.Fatalf("prompt = %q", user)
 	}
@@ -272,5 +276,51 @@ func TestCited(t *testing.T) {
 		if got := Cited(text); !reflect.DeepEqual(got, want) {
 			t.Errorf("Cited(%q) = %v, want %v", text, got, want)
 		}
+	}
+}
+
+func TestPrepareFitsTheReadingTime(t *testing.T) {
+	body := strings.Repeat("mot ", 100)
+	var ranked []engine.RankedPassage
+	for i := range 6 {
+		ranked = append(ranked, passage("https://p", i, body, yes()))
+	}
+	gen := &fakeGen{context: 100000}
+	a := New(gen, wordCounter{}, Config{Passages: PassagesRelevant, Sources: 4, Deadline: 25 * time.Second})
+	a.rate = 10 // tokens/s: 250 tokens in 25 s, the question included
+	budget, _, err := a.Prepare(context.Background(), "q", ranked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(budget.Sources) != 2 || budget.NoTime != 4 || budget.NoRoom != 0 || budget.ReadTokensPerS != 10 {
+		t.Fatalf("budget = %+v", budget)
+	}
+	if prefix, _ := gen.CountTokens(context.Background(), prefixMessages()); budget.ReadTokens != budget.PromptTokens-prefix.Tokens {
+		t.Fatalf("read tokens %d: the prompt minus its cached start (%d)", budget.ReadTokens, prefix.Tokens)
+	}
+
+	a.rate = 1 // not even one passage in time: the best one still goes in
+	budget, _, err = a.Prepare(context.Background(), "q", ranked)
+	if err != nil || len(budget.Sources) != 1 || budget.NoTime != 5 {
+		t.Fatalf("budget = %+v, %v", budget, err)
+	}
+
+	a.cfg.Deadline = 0 // no time bound: the context decides
+	budget, _, err = a.Prepare(context.Background(), "q", ranked)
+	if err != nil || len(budget.Sources) != 6 || budget.NoTime != 0 {
+		t.Fatalf("budget = %+v, %v", budget, err)
+	}
+}
+
+func TestObserveLearnsTheReadingSpeed(t *testing.T) {
+	a := New(&fakeGen{context: 4000}, wordCounter{}, Config{})
+	a.observe(llm.Result{PromptProcessed: 20, PromptDuration: time.Second})
+	if a.rate != 0 {
+		t.Fatal("a cached prompt says nothing about the speed")
+	}
+	a.observe(llm.Result{PromptProcessed: 500, PromptDuration: 10 * time.Second})
+	a.observe(llm.Result{PromptProcessed: 300, PromptDuration: 3 * time.Second})
+	if a.rate != 75 {
+		t.Fatalf("rate = %v, want the mean of 50 and 100", a.rate)
 	}
 }

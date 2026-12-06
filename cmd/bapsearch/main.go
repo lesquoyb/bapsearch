@@ -167,11 +167,25 @@ func serve(args []string) error {
 	defer cancelBase()
 	go func() {
 		start := time.Now()
-		if err := searchEngine.Warm(baseCtx); err != nil {
+		report, err := searchEngine.Warm(baseCtx)
+		if err != nil {
 			logger.Warn("warm_up_failed", "error", err.Error(), "hint", "run bapsearch check")
 			return
 		}
-		logger.Info("warmed_up", "duration_ms", time.Since(start).Milliseconds())
+		attrs := []any{"duration_ms", time.Since(start).Milliseconds(), "passage_tokens", report.PassageTokens}
+		if r := report.Refine; r != nil {
+			attrs = append(attrs, "refine_slots", r.Slots, "refine_one_ms", r.One.Milliseconds(),
+				"refine_together_ms", r.Together.Milliseconds(), "refine_parallel", r.Chosen)
+		}
+		if cfg.Answer.Deadline.Duration > 0 {
+			rate, err := answerer.Warm(baseCtx)
+			if err != nil {
+				logger.Warn("generator_warm_up_failed", "error", err.Error(), "hint", "run bapsearch check")
+			} else {
+				attrs = append(attrs, "generator_read_tokens_per_s", int(rate))
+			}
+		}
+		logger.Info("warmed_up", attrs...)
 	}()
 	httpServer := &http.Server{
 		Addr:              cfg.Server.Addr,

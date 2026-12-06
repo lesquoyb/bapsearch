@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"sync"
 	"time"
@@ -128,63 +129,90 @@ func (r *ranker) signal() {
 	}
 }
 
-// refineLoop scores the best unscored passages, a server's worth at a time.
+// refineLoop scores the best unscored passages one by one, with up to
+// parallel requests in flight. Each score is kept as soon as it arrives:
+// at the deadline only the passages still being scored are lost. (One
+// request per passage costs the server nothing more than one request for
+// several: it splits those into one task per document anyway.)
 func (r *ranker) refineLoop() {
 	defer close(r.finished)
 	if r.parallel <= 0 {
 		r.parallel = rank.Parallelism(r.ctx, r.refine)
 	}
+	// Every request sends exactly one result: with room for all of them,
+	// none blocks once the loop has returned.
+	results := make(chan refinedScore, r.parallel)
+	inFlight := 0
 	for {
 		r.mu.Lock()
-		var batch []int
-		for _, index := range r.order {
-			if len(batch) == r.parallel {
+		for inFlight < r.parallel {
+			index := r.nextUnscored()
+			if index < 0 {
 				break
 			}
-			if !r.taken[index] {
-				batch = append(batch, index)
-			}
+			r.taken[index] = true
+			inFlight++
+			go r.scoreOne(index, r.texts[index], results)
 		}
 		settled := r.settled
-		for _, index := range batch {
-			r.taken[index] = true
-		}
-		docs := make([]string, len(batch))
-		for i, index := range batch {
-			docs[i] = r.texts[index]
-		}
 		r.mu.Unlock()
-
-		if len(batch) == 0 {
-			if settled {
-				return
-			}
-			select {
-			case <-r.wake:
-				continue
-			case <-r.ctx.Done():
-				return
-			}
-		}
-		start := time.Now()
-		scores, err := r.refine.Score(r.ctx, r.need, docs)
-		if r.ctx.Err() != nil {
-			return // deadline: this batch is dropped
-		}
-		if err != nil {
-			r.run.Emit(EventRankFailed, RankFailed{Ranker: r.refine.Name(), Error: err.Error()})
+		if inFlight == 0 && settled {
 			return
 		}
-		scored := PassagesScored{Ranker: r.refine.Name(), DurationMS: time.Since(start).Milliseconds()}
-		r.mu.Lock()
-		for i, index := range batch {
-			r.refined[index] = scores[i]
-			p := r.passages[index]
-			scored.Scores = append(scored.Scores, r.ref(p, scores[i], r.refine))
+		select {
+		case res := <-results:
+			inFlight--
+			if r.ctx.Err() != nil {
+				return // deadline: the scores still in flight are dropped
+			}
+			if res.err != nil {
+				r.run.Emit(EventRankFailed, RankFailed{Ranker: r.refine.Name(), Error: res.err.Error()})
+				return
+			}
+			r.mu.Lock()
+			r.refined[res.index] = res.score
+			scored := PassagesScored{Ranker: r.refine.Name(), DurationMS: res.took.Milliseconds(),
+				Scores: []PassageRef{r.ref(r.passages[res.index], res.score, r.refine)}}
+			r.mu.Unlock()
+			r.run.Emit(EventPassagesScored, scored)
+		case <-r.wake:
+		case <-r.ctx.Done():
+			return
 		}
-		r.mu.Unlock()
-		r.run.Emit(EventPassagesScored, scored)
 	}
+}
+
+// refinedScore is the refining ranker's answer for one passage.
+type refinedScore struct {
+	index int
+	score float64
+	err   error
+	took  time.Duration
+}
+
+func (r *ranker) scoreOne(index int, text string, out chan<- refinedScore) {
+	start := time.Now()
+	scores, err := r.refine.Score(r.ctx, r.need, []string{text})
+	res := refinedScore{index: index, err: err, took: time.Since(start)}
+	switch {
+	case err != nil:
+	case len(scores) != 1:
+		res.err = fmt.Errorf("%s returned %d scores for 1 passage", r.refine.Name(), len(scores))
+	default:
+		res.score = scores[0]
+	}
+	out <- res
+}
+
+// nextUnscored is the best passage in cheap order not yet sent to the
+// refining ranker (-1: none). Called with r.mu held.
+func (r *ranker) nextUnscored() int {
+	for _, index := range r.order {
+		if !r.taken[index] {
+			return index
+		}
+	}
+	return -1
 }
 
 // ref describes a passage placed by a ranker's score.

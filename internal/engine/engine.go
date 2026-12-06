@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lesquoyb/bapsearch/internal/extract"
@@ -73,6 +74,9 @@ type Engine struct {
 	extractor extract.Extractor
 	sizer     passages.Sizer // nil: pages are read but not split
 	cfg       Config
+	// refineParallel is measured by Warm (0: not measured, use the server's
+	// slots).
+	refineParallel atomic.Int32
 }
 
 // New creates an engine. sizer sizes passages for the model they go to:
@@ -171,7 +175,7 @@ func (e *Engine) Search(ctx context.Context, run Emitter, in SearchInput, sessio
 		return Found{}, fmt.Errorf("engine: sources must be positive, got %d", sources)
 	}
 	budget := e.startBudget(ctx, in.Query)
-	ranking := newRanker(ctx, e.cfg, in.Query, run)
+	ranking := newRanker(ctx, e.rankConfig(), in.Query, run)
 	defer ranking.cancel()
 	r := &reader{engine: e, run: run, session: session, language: fetchLanguage(in.Language), budget: budget,
 		ranking: ranking, started: map[string]bool{}}
@@ -345,13 +349,48 @@ func fetchLanguage(language string) string {
 	return language
 }
 
+// WarmReport is what Warm found.
+type WarmReport struct {
+	// PassageTokens is the passage budget for a short query.
+	PassageTokens int
+	// Refine is how the refining ranker's parallelism was chosen (nil: no
+	// refining ranker, or parallelism set in the configuration).
+	Refine *rank.ParallelismReport
+}
+
+// warmPassage is a passage-sized text the refining ranker is timed on.
+const warmPassage = `La tour Eiffel est une tour de fer puddlé de 330 mètres de hauteur située à Paris, à l'extrémité nord-ouest du parc du Champ-de-Mars en bordure de la Seine. Construite par Gustave Eiffel et ses collaborateurs pour l'Exposition universelle de 1889, elle est devenue le symbole de la capitale française et un site touristique de premier plan. The Eiffel Tower is a wrought-iron lattice tower on the Champ de Mars in Paris, named after the engineer Gustave Eiffel, whose company designed and built it for the 1889 World's Fair.`
+
 // Warm discovers, ahead of the first search, what passage sizing needs from
 // the model servers (context windows, the scorer's input limit, which is
-// probed with a real request): the first search then does not pay for it.
-func (e *Engine) Warm(ctx context.Context) error {
-	if e.sizer == nil {
-		return nil
+// probed with a real request), and measures how many passages the refining
+// ranker should score at once: the first search then pays for neither.
+func (e *Engine) Warm(ctx context.Context) (WarmReport, error) {
+	var report WarmReport
+	if e.sizer != nil {
+		budget, err := e.sizer.PassageBudget(ctx, e.cfg.Instruction, "warm up")
+		if err != nil {
+			return report, err
+		}
+		report.PassageTokens = budget.Tokens
 	}
-	_, err := e.sizer.PassageBudget(ctx, e.cfg.Instruction, "warm up")
-	return err
+	if e.cfg.Refine != nil && e.cfg.RefineParallel <= 0 {
+		measured, err := rank.MeasureParallelism(ctx, e.cfg.Refine, "Qui a construit la tour Eiffel ?", warmPassage)
+		if err != nil {
+			return report, fmt.Errorf("timing %s: %w", e.cfg.Refine.Name(), err)
+		}
+		report.Refine = &measured
+		e.refineParallel.Store(int32(measured.Chosen))
+	}
+	return report, nil
+}
+
+// rankConfig is the configuration rankings use: RefineParallel as measured
+// by Warm unless the configuration sets it.
+func (e *Engine) rankConfig() Config {
+	cfg := e.cfg
+	if cfg.RefineParallel <= 0 {
+		cfg.RefineParallel = int(e.refineParallel.Load())
+	}
+	return cfg
 }

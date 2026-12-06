@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -305,10 +306,10 @@ func TestRankingRefinesHeadFirst(t *testing.T) {
 	if rec.index(EventPassagesScored) < 0 {
 		t.Fatal("no passages.scored event")
 	}
-	// Each passages.scored batch holds at most RefineParallel passages.
+	// Each passage's score is published as soon as it arrives.
 	for _, event := range rec.all(EventPassagesScored) {
-		if n := len(event.data.(PassagesScored).Scores); n == 0 || n > 2 {
-			t.Fatalf("batch of %d passages", n)
+		if n := len(event.data.(PassagesScored).Scores); n != 1 {
+			t.Fatalf("passages.scored with %d passages", n)
 		}
 	}
 }
@@ -330,6 +331,40 @@ func TestRankingStopsAtDeadline(t *testing.T) {
 	final := finalRanking(t, rec)
 	if final.Refined != 0 || final.Unrefined != len(final.Ranking) || final.Ranking[0].By != "bm25" {
 		t.Fatalf("nothing refined in time: the cheap order stands, got %+v", final)
+	}
+}
+
+// stallingRanker answers its first answers calls at once, then never.
+type stallingRanker struct {
+	answers int32
+	calls   *atomic.Int32
+}
+
+func (s stallingRanker) Name() string   { return "stalling" }
+func (s stallingRanker) Absolute() bool { return true }
+func (s stallingRanker) Score(ctx context.Context, _ string, docs []string) ([]float64, error) {
+	if s.calls.Add(1) > s.answers {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return make([]float64, len(docs)), nil
+}
+
+func TestRankingKeepsScoresObtainedBeforeTheDeadline(t *testing.T) {
+	server := pages(t)
+	provider := fakeProvider{first: []string{server.URL + "/a", server.URL + "/b"}}
+	e := newEngine(provider, wordScorer{}, Config{Sources: 5, FetchDeadline: 5 * time.Second,
+		Refine: stallingRanker{answers: 2, calls: &atomic.Int32{}}, RefineParallel: 3, RefineDeadline: 200 * time.Millisecond})
+	rec := &recorder{}
+	if _, err := e.Search(context.Background(), rec, SearchInput{Query: "hauteur tour eiffel"}, fetch.New(nil).NewSession()); err != nil {
+		t.Fatal(err)
+	}
+	final := finalRanking(t, rec)
+	if final.Refined != 2 || final.Ranking[0].By != "stalling" || final.Ranking[2].By != "bm25" {
+		t.Fatalf("the two passages scored in time lead, the rest keep BM25's order: %+v", final)
+	}
+	if n := len(rec.all(EventPassagesScored)); n != 2 {
+		t.Fatalf("%d passages.scored events, want one per scored passage", n)
 	}
 }
 

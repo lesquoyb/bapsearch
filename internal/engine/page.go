@@ -52,7 +52,7 @@ func (e *Engine) RankPage(ctx context.Context, doc *extract.Document, need strin
 	if err != nil {
 		return nil, PassagesRanked{}, err
 	}
-	r := newRanker(ctx, e.cfg, need, discard{})
+	r := newRanker(ctx, e.rankConfig(), need, discard{})
 	defer r.cancel()
 	r.add(ctx, split)
 	final, out := r.finish()

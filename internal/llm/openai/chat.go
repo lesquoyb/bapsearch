@@ -44,6 +44,13 @@ type chatChunk struct {
 	} `json:"choices"`
 	Usage *llm.Usage      `json:"usage"`
 	Error json.RawMessage `json:"error"`
+	// Timings is llama.cpp's account of the request: how many prompt
+	// tokens it processed (those not already in its cache) and how long it
+	// took.
+	Timings *struct {
+		PromptN  int     `json:"prompt_n"`
+		PromptMS float64 `json:"prompt_ms"`
+	} `json:"timings"`
 }
 
 // Stream implements llm.Generator.
@@ -177,6 +184,10 @@ func (g *Generator) readStream(body io.Reader, start time.Time, onDelta func(llm
 			}
 			if chunk.Usage != nil {
 				result.Usage = chunk.Usage
+			}
+			if t := chunk.Timings; t != nil && t.PromptN > 0 {
+				result.PromptProcessed = t.PromptN
+				result.PromptDuration = time.Duration(t.PromptMS * float64(time.Millisecond))
 			}
 			for _, choice := range chunk.Choices {
 				if choice.FinishReason != nil && *choice.FinishReason != "" {

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lesquoyb/bapsearch/internal/config"
 	"github.com/lesquoyb/bapsearch/internal/llm"
@@ -472,5 +473,26 @@ func TestTEIInputLimitMessage(t *testing.T) {
 	var exceeded *llm.ContextExceededError
 	if !errors.As(err, &exceeded) || exceeded.ContextTokens != 511 || exceeded.PromptTokens != 610 {
 		t.Fatalf("got %#v", err)
+	}
+}
+
+func TestStreamReadsLlamaCppTimings(t *testing.T) {
+	fake := newFake(t, map[string]http.HandlerFunc{
+		"POST /v1/chat/completions": func(w http.ResponseWriter, r *http.Request) {
+			sse(w,
+				contentChunk("Hi"),
+				`{"choices":[{"delta":{},"finish_reason":"stop"}],"timings":{"prompt_n":512,"prompt_ms":9480.5,"predicted_n":1}}`,
+				"[DONE]",
+			)
+		},
+	})
+	result, err := NewGenerator(endpoint(fake.URL), nil).Stream(context.Background(), llm.ChatRequest{
+		Messages: []llm.Message{{Role: "user", Content: "q"}},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.PromptProcessed != 512 || result.PromptDuration != 9480500*time.Microsecond {
+		t.Fatalf("prompt read: %d tokens in %v", result.PromptProcessed, result.PromptDuration)
 	}
 }

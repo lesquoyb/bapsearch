@@ -5,7 +5,9 @@ import (
 	"errors"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/lesquoyb/bapsearch/internal/llm"
 )
@@ -102,5 +104,40 @@ func TestJudge(t *testing.T) {
 	failing := Judge{Model: fakeJudge{err: errors.New("down")}}
 	if _, err := failing.Score(context.Background(), "q", []string{"a"}); err == nil {
 		t.Fatal("judge error was swallowed")
+	}
+}
+
+// timedRanker takes delay per call; serial ones run one call at a time.
+type timedRanker struct {
+	delay  time.Duration
+	slots  int
+	serial *sync.Mutex
+}
+
+func (t timedRanker) Name() string                    { return "timed" }
+func (t timedRanker) Absolute() bool                  { return true }
+func (t timedRanker) Parallelism(context.Context) int { return t.slots }
+func (t timedRanker) Score(_ context.Context, _ string, docs []string) ([]float64, error) {
+	if t.serial != nil {
+		t.serial.Lock()
+		defer t.serial.Unlock()
+	}
+	time.Sleep(t.delay)
+	return make([]float64, len(docs)), nil
+}
+
+func TestMeasureParallelism(t *testing.T) {
+	ctx := context.Background()
+	parallel, err := MeasureParallelism(ctx, timedRanker{delay: 40 * time.Millisecond, slots: 4}, "q", "doc")
+	if err != nil || parallel.Chosen != 4 {
+		t.Fatalf("slots that share the work are used: %+v, %v", parallel, err)
+	}
+	serial, err := MeasureParallelism(ctx, timedRanker{delay: 40 * time.Millisecond, slots: 4, serial: &sync.Mutex{}}, "q", "doc")
+	if err != nil || serial.Chosen != 1 {
+		t.Fatalf("slots that only queue are not: %+v, %v", serial, err)
+	}
+	single, err := MeasureParallelism(ctx, timedRanker{slots: 1}, "q", "doc")
+	if err != nil || single.Chosen != 1 || single.One != 0 {
+		t.Fatalf("one slot needs no measure: %+v, %v", single, err)
 	}
 }

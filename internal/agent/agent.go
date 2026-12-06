@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lesquoyb/bapsearch/internal/engine"
@@ -65,6 +66,12 @@ type Config struct {
 	Sources int
 	// Coverage is CoverageGenerator or CoverageOff.
 	Coverage string
+	// Deadline bounds the time the generator may spend reading the prompt
+	// (the wait for the first token once passages are ranked): passages go
+	// in only as long as their reading fits, at the speed measured on the
+	// server's previous requests. The best passage always goes in. 0: only
+	// the context bounds the prompt.
+	Deadline time.Duration
 }
 
 // Agent writes cited answers.
@@ -72,6 +79,13 @@ type Agent struct {
 	gen  llm.Generator
 	text passages.Counter // the generator's tokenizer for bare text
 	cfg  Config
+
+	mu sync.Mutex
+	// rate is the generator's measured prompt reading speed (tokens/s, 0:
+	// not measured yet); prefix the size of the fixed start of every
+	// prompt (instructions and examples), which the server keeps cached.
+	rate   float64
+	prefix int
 }
 
 // New creates an agent. text counts bare text with the generator's
@@ -108,10 +122,17 @@ type (
 		Sources       []Source `json:"sources"`
 		Ranked        int      `json:"ranked"`
 		// Left out: judged irrelevant, not reached by the decision model
-		// (relevant mode), or no room left.
+		// (relevant mode), no room left in the context, or no time left to
+		// read them (Deadline).
 		Irrelevant int `json:"irrelevant"`
 		Unjudged   int `json:"unjudged"`
 		NoRoom     int `json:"no_room"`
+		NoTime     int `json:"no_time"`
+		// ReadTokensPerS is the reading speed the time bound used (0: none);
+		// ReadTokens the tokens the server is expected to read (the prompt
+		// minus its cached start).
+		ReadTokensPerS float64 `json:"read_tokens_per_s,omitempty"`
+		ReadTokens     int     `json:"read_tokens,omitempty"`
 	}
 	AnswerNone struct {
 		Reason string `json:"reason"`
@@ -257,6 +278,13 @@ func (a *Agent) Prepare(ctx context.Context, question string, ranked []engine.Ra
 		return budget, Prompt{}, fmt.Errorf("answer: counting the prompt: %w", err)
 	}
 	room := limit - base.Tokens
+	// Time: what the server can read before the deadline, beyond the
+	// question (the cached start costs nothing).
+	timeRoom := -1
+	if rate, prefix := a.readingSpeed(ctx); a.cfg.Deadline > 0 && rate > 0 {
+		budget.ReadTokensPerS = rate
+		timeRoom = int(rate*a.cfg.Deadline.Seconds()) - (base.Tokens - prefix)
+	}
 	var given []Source
 	var blocks []string
 	used := 0
@@ -268,6 +296,10 @@ func (a *Agent) Prepare(ctx context.Context, question string, ranked []engine.Ra
 		}
 		if used+count.Tokens > room {
 			budget.NoRoom++
+			continue
+		}
+		if timeRoom >= 0 && len(given) > 0 && used+count.Tokens > timeRoom {
+			budget.NoTime++
 			continue
 		}
 		used += count.Tokens
@@ -292,6 +324,10 @@ func (a *Agent) Prepare(ctx context.Context, question string, ranked []engine.Ra
 					info.ContextTokens, budget.ReserveTokens, base.Tokens)
 			}
 			budget.Sources, budget.PromptTokens, budget.Exact = given, count.Tokens, count.Exact
+			if budget.ReadTokensPerS > 0 {
+				_, prefix := a.readingSpeed(ctx)
+				budget.ReadTokens = count.Tokens - prefix
+			}
 			return budget, Prompt{Messages: messages, MaxTokens: info.ContextTokens - count.Tokens}, nil
 		}
 		blocks, given = blocks[:len(blocks)-1], given[:len(given)-1]
@@ -310,7 +346,45 @@ const SystemPrompt = `You answer the user's question from the numbered sources y
 - If the sources do not answer the question, say so plainly and say what they do cover; never guess.
 - Answer in the language of the question. Start with the direct answer, then the useful details.`
 
+// Examples are two worked exchanges, one French, one English, put before
+// every question. Measured on Qwen3.5-2B: with the instructions alone a
+// small model cites nothing; with one example it cites, but answers an
+// English question in the example's language; with one per language it
+// cites each statement and keeps the question's language. They are the
+// same in every prompt, so the server's prompt cache reads them once.
+var Examples = []llm.Message{
+	{Role: "user", Content: `Sources:
+
+[1] Tour Eiffel — Wikipédia
+https://fr.example.org/tour-eiffel
+La tour Eiffel est une tour de fer puddlé de 330 mètres de hauteur située à Paris. Elle a été construite par Gustave Eiffel pour l'Exposition universelle de 1889.
+
+[2] Visiter la tour Eiffel
+https://www.example.com/visite
+La tour accueille près de sept millions de visiteurs par an. Trois étages sont ouverts au public.
+
+Question: Quand la tour Eiffel a-t-elle été construite et combien mesure-t-elle ?`},
+	{Role: "assistant", Content: "La tour Eiffel a été construite pour l'Exposition universelle de 1889 [1]. Elle mesure 330 mètres [1] et reçoit près de sept millions de visiteurs par an [2]."},
+	{Role: "user", Content: `Sources:
+
+[1] Great Wall of China — Encyclopedia
+https://en.example.org/great-wall
+The Great Wall of China is a series of fortifications built across northern China. Its best-known sections were built during the Ming dynasty (1368–1644).
+
+[2] Visiting the Great Wall
+https://www.example.com/great-wall
+The most visited section, Badaling, lies about 70 km from Beijing.
+
+Question: When was the Great Wall of China built?`},
+	{Role: "assistant", Content: "Its best-known sections were built during the Ming dynasty, between 1368 and 1644 [1]. The most visited section, Badaling, is about 70 km from Beijing [2]."},
+}
+
 const sourceSeparator = "\n\n"
+
+// prefixMessages is the fixed start of every prompt.
+func prefixMessages() []llm.Message {
+	return append([]llm.Message{{Role: "system", Content: SystemPrompt}}, Examples...)
+}
 
 // Messages is the prompt for a question and its source blocks.
 func Messages(question string, blocks []string) []llm.Message {
@@ -324,7 +398,54 @@ func Messages(question string, blocks []string) []llm.Message {
 	}
 	b.WriteString("Question: ")
 	b.WriteString(question)
-	return []llm.Message{{Role: "system", Content: SystemPrompt}, {Role: "user", Content: b.String()}}
+	return append(prefixMessages(), llm.Message{Role: "user", Content: b.String()})
+}
+
+// readingSpeed is the measured prompt reading speed (0: unknown) and the
+// size of the cached prompt start.
+func (a *Agent) readingSpeed(ctx context.Context) (float64, int) {
+	a.mu.Lock()
+	rate, prefix := a.rate, a.prefix
+	a.mu.Unlock()
+	if prefix == 0 {
+		if count, err := a.gen.CountTokens(ctx, prefixMessages()); err == nil {
+			prefix = count.Tokens
+			a.mu.Lock()
+			a.prefix = prefix
+			a.mu.Unlock()
+		}
+	}
+	return rate, prefix
+}
+
+// observe learns the reading speed from a reply's timings. Small reads
+// (a cached prompt) say little about the speed: they are ignored.
+func (a *Agent) observe(result llm.Result) {
+	if result.PromptProcessed < 64 || result.PromptDuration <= 0 {
+		return
+	}
+	rate := float64(result.PromptProcessed) / result.PromptDuration.Seconds()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.rate == 0 {
+		a.rate = rate
+	} else {
+		a.rate = (a.rate + rate) / 2
+	}
+}
+
+// Warm measures the generator's reading speed and puts the fixed prompt
+// start in its cache, ahead of the first question.
+func (a *Agent) Warm(ctx context.Context) (float64, error) {
+	sample := sourceBlock(1, passages.Passage{URL: "https://example.org/warm-up", Title: "Warm-up",
+		Body: strings.Repeat("The quick brown fox jumps over the lazy dog. Le vif renard brun saute par-dessus le chien paresseux. ", 12)})
+	result, err := a.gen.Stream(ctx, llm.ChatRequest{Messages: Messages("Warm-up?", []string{sample}), MaxTokens: 1}, nil)
+	if err != nil {
+		return 0, err
+	}
+	a.observe(result)
+	rate, _ := a.readingSpeed(ctx)
+	return rate, nil
 }
 
 // sourceBlock presents passage p as source [n]: title and section, URL,
@@ -379,6 +500,7 @@ func (a *Agent) Write(ctx context.Context, run engine.Emitter, prompt Prompt, bu
 	if err != nil {
 		return AnswerDone{}, fmt.Errorf("answer: %w", err)
 	}
+	a.observe(result)
 	done := AnswerDone{Text: result.Content, FinishReason: result.FinishReason,
 		FirstTokenMS: result.FirstToken.Milliseconds(), DurationMS: time.Since(start).Milliseconds()}
 	if result.Usage != nil {

@@ -373,7 +373,7 @@ func (c *answerCache) Close() error { return c.file.Close() }
 // Print writes the comparison table.
 func (s *AnswerStudy) Print(w io.Writer) {
 	fmt.Fprintf(w, "\nquestions %d\n\n", s.Questions)
-	fmt.Fprintf(w, "%-14s %8s %7s %7s %12s %8s %9s %9s %8s %8s %8s %6s %7s %8s %8s\n",
+	fmt.Fprintf(w, "%-18s %8s %7s %7s %12s %8s %9s %9s %8s %8s %8s %6s %7s %8s %8s\n",
 		"passages", "correct", "none", "wrong", "missed:said", "recalled", "1st p50", "1st p90", "prompt50", "prompt90", "sources", "cited", "invalid", "support", "coverage")
 	for _, m := range s.Methods {
 		answered := len(m.FirstToken)
@@ -382,7 +382,7 @@ func (s *AnswerStudy) Print(w io.Writer) {
 		if m.Judged > 0 {
 			coverage = fmt.Sprintf("%d/%d", m.CoverageAgree, m.Judged)
 		}
-		fmt.Fprintf(w, "%-14s %8s %7d %7d %12s %8d %9s %9s %8d %8d %8d %6s %7d %8s %8s\n",
+		fmt.Fprintf(w, "%-18s %8s %7d %7d %12s %8d %9s %9s %8d %8d %8d %6s %7d %8s %8s\n",
 			m.Name, fmt.Sprintf("%d/%d", m.Correct, m.Answerable), m.Refused, wrong,
 			fmt.Sprintf("%d/%d", m.MissedRefused, m.Missed), m.Recalled,
 			Percentile(m.FirstToken, 50).Round(100*time.Millisecond), Percentile(m.FirstToken, 90).Round(100*time.Millisecond),

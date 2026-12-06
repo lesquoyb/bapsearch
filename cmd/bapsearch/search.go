@@ -74,6 +74,7 @@ func buildEngine(cfg config.Config) (*engine.Engine, *fetch.Fetcher, *agent.Agen
 		Passages: cfg.Answer.Passages,
 		Sources:  cfg.Read.Sources,
 		Coverage: cfg.Answer.Coverage,
+		Deadline: cfg.Answer.Deadline.Duration,
 	})
 	return e, fetcher, answerer, nil
 }
@@ -137,6 +138,21 @@ func runSearch(args []string, ask bool) error {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
+	// As serve does at startup: sizing and the refining ranker's
+	// parallelism are measured before the run, outside its timeline.
+	if report, err := e.Warm(ctx); err != nil {
+		fmt.Fprintln(os.Stderr, "warm-up failed (run bapsearch check):", err)
+	} else if r := report.Refine; r != nil && !*asJSON {
+		fmt.Printf("refining: %d slot(s), one passage %d ms, %d at once %d ms → %d at a time\n",
+			r.Slots, r.One.Milliseconds(), r.Slots, r.Together.Milliseconds(), r.Chosen)
+	}
+	if *answer && cfg.Answer.Deadline.Duration > 0 {
+		if rate, err := answerer.Warm(ctx); err != nil {
+			fmt.Fprintln(os.Stderr, "generator warm-up failed (run bapsearch check):", err)
+		} else if !*asJSON {
+			fmt.Printf("generator reads %.0f tokens/s: %s of reading is about %.0f tokens\n", rate, cfg.Answer.Deadline.Duration, rate*cfg.Answer.Deadline.Seconds())
+		}
+	}
 
 	id, err := searchStarter(manager, e, fetcher, answerer, *language)(ctx, engine.SearchInput{Query: query, Language: *language, Answer: *answer})
 	if err != nil {
@@ -271,8 +287,11 @@ func (pr *eventPrinter) print(start time.Time, event events.Event) {
 	case agent.EventBudget:
 		var p agent.Budget
 		json.Unmarshal(event.Data, &p)
-		summary = fmt.Sprintf("%d sources given (%s), prompt %d of %d tokens, %d kept for the answer; left out: %d irrelevant, %d unjudged, %d no room",
-			len(p.Sources), p.Mode, p.PromptTokens, p.ContextTokens, p.ReserveTokens, p.Irrelevant, p.Unjudged, p.NoRoom)
+		summary = fmt.Sprintf("%d sources given (%s), prompt %d of %d tokens, %d kept for the answer; left out: %d irrelevant, %d unjudged, %d no room, %d no time",
+			len(p.Sources), p.Mode, p.PromptTokens, p.ContextTokens, p.ReserveTokens, p.Irrelevant, p.Unjudged, p.NoRoom, p.NoTime)
+		if p.ReadTokensPerS > 0 {
+			summary += fmt.Sprintf(" (%d tokens to read at %.0f/s)", p.ReadTokens, p.ReadTokensPerS)
+		}
 		if p.ModeReason != "" {
 			summary += " (" + p.ModeReason + ")"
 		}

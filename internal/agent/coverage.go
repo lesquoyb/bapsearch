@@ -26,6 +26,7 @@ func (a *Agent) CheckCoverage(ctx context.Context, question, answer string) (Cov
 	if err != nil {
 		return CoverageChecked{}, err
 	}
+	a.observe(result)
 	var out struct {
 		Answered string `json:"answered"`
 		Missing  string `json:"missing"`

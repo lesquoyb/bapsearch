@@ -54,6 +54,7 @@ deadline = "2s"
 [answer]
 passages = "relevant"   # judged relevant by the decision model; or "unrejected", "all"
 coverage = "generator"  # after answering, check the question was answered; or "off"
+deadline = "10s"        # time the generator may spend reading the prompt (measured speed); "0s": the context alone
 
 # The model that writes (answers, reformulations). Required.
 # base_url is the OpenAI API base, version path included.

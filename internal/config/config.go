@@ -96,6 +96,11 @@ type AnswerConfig struct {
 	// Coverage checks after answering whether the question was answered:
 	// "generator" (a short JSON verdict) or "off".
 	Coverage string `toml:"coverage"`
+	// Deadline bounds the time the generator spends reading the prompt
+	// (the wait for the first token once passages are ranked): passages go
+	// in as long as their reading fits, at the server's measured speed; the
+	// best one always does. "0s": only the context bounds the prompt.
+	Deadline Duration `toml:"deadline"`
 }
 
 // RefineModel resolves Refine's default.
@@ -188,6 +193,7 @@ func Defaults() Config {
 		Answer: AnswerConfig{
 			Passages: "relevant",
 			Coverage: "generator",
+			Deadline: Duration{10 * time.Second},
 		},
 		Models: ModelsConfig{
 			Generator: Endpoint{
@@ -357,6 +363,9 @@ func (c Config) Validate() error {
 	case "generator", "off":
 	default:
 		problems = append(problems, fmt.Sprintf("answer.coverage %q is not one of generator, off", c.Answer.Coverage))
+	}
+	if c.Answer.Deadline.Duration < 0 {
+		problems = append(problems, "answer.deadline must not be negative (\"0s\": no time bound)")
 	}
 	for name, endpoint := range map[string]Endpoint{"generator": c.Models.Generator, "scorer": c.Models.Scorer} {
 		if !endpoint.Enabled() {

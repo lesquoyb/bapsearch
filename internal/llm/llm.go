@@ -61,6 +61,12 @@ type Result struct {
 	// (content or reasoning); Duration is the whole request.
 	FirstToken time.Duration
 	Duration   time.Duration
+	// PromptProcessed is how many prompt tokens the server actually read
+	// (those its prompt cache did not have) and PromptDuration how long
+	// that took, when the server reports it (llama.cpp timings): the
+	// server's real reading speed.
+	PromptProcessed int
+	PromptDuration  time.Duration
 }
 
 // ModelInfo describes a served model.

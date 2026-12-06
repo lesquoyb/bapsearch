@@ -287,7 +287,7 @@ func evalAnswer(args []string) error {
 	refine := flags.String("refine", "rerank", "model refining the BM25 head: rerank, judge, none")
 	refineLabel := flags.String("refine-label", "rerank", "name of the refining model in the score cache (as in eval rank)")
 	head := flags.Int("head", 10, "passages the refining model scores (what rank.deadline allows)")
-	modes := flags.String("passages", "relevant,unrejected,all", "passage modes compared")
+	modes := flags.String("passages", "relevant,unrejected,all", "variants compared: a passage mode, optionally @deadline (relevant@10s, all@0s); without one, answer.deadline")
 	coverage := flags.Bool("coverage", true, "also check whether each answer answers")
 	modelLabel := flags.String("model-label", "", "name of the generator in the answer cache (default: the served model)")
 	if err := flags.Parse(args); err != nil {
@@ -350,15 +350,30 @@ func evalAnswer(args []string) error {
 	if *coverage {
 		check = agent.CoverageGenerator
 	}
-	for _, mode := range strings.Split(*modes, ",") {
-		mode = strings.TrimSpace(mode)
+	for _, variant := range strings.Split(*modes, ",") {
+		variant = strings.TrimSpace(variant)
+		mode, deadlineText, hasDeadline := strings.Cut(variant, "@")
 		switch mode {
 		case agent.PassagesRelevant, agent.PassagesUnrejected, agent.PassagesAll:
 		default:
 			return fmt.Errorf("-passages: unknown mode %q", mode)
 		}
-		setup.Agents = append(setup.Agents, eval.NamedAgent{Name: mode,
-			Agent: agent.New(generator, generator.TextCounter(), agent.Config{Passages: mode, Sources: cfg.Read.Sources, Coverage: check})})
+		deadline := cfg.Answer.Deadline.Duration
+		if hasDeadline {
+			if deadline, err = time.ParseDuration(deadlineText); err != nil {
+				return fmt.Errorf("-passages %q: %w", variant, err)
+			}
+		}
+		name := mode + "@" + deadline.String()
+		a := agent.New(generator, generator.TextCounter(), agent.Config{Passages: mode, Sources: cfg.Read.Sources, Coverage: check, Deadline: deadline})
+		if deadline > 0 {
+			rate, err := a.Warm(ctx)
+			if err != nil {
+				return fmt.Errorf("measuring the generator's reading speed: %w", err)
+			}
+			fmt.Printf("%s: generator reads %.0f tokens/s\n", name, rate)
+		}
+		setup.Agents = append(setup.Agents, eval.NamedAgent{Name: name, Agent: a})
 	}
 	fmt.Printf("generator %s, context %d tokens; refine %s on the BM25 top %d\n", info.Model, info.ContextTokens, *refine, *head)
 	study, err := eval.MeasureAnswers(ctx, setup, pages, questions, os.Stdout)
