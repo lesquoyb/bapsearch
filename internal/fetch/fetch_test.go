@@ -121,7 +121,13 @@ func TestDeadlineIsGlobalNotPerPage(t *testing.T) {
 		w.Write([]byte("<p>ok</p>"))
 	}))
 	defer server.Close()
-	defer close(release)
+	// Releasing closes the channel: every /slow handler still waiting goes
+	// on, including the first one if the server has not yet seen its client
+	// leave (under load it may not have: a single send could then be taken
+	// by that abandoned handler, and the retry below would wait forever).
+	var once sync.Once
+	releaseAll := func() { once.Do(func() { close(release) }) }
+	defer releaseAll()
 
 	session := New(nil).NewSession()
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
@@ -149,8 +155,10 @@ func TestDeadlineIsGlobalNotPerPage(t *testing.T) {
 
 	// A deadline is not remembered as the page's fate: a later run with
 	// time left gets it.
-	go func() { release <- struct{}{} }()
-	page, err := session.Fetch(context.Background(), server.URL+"/slow", "")
+	releaseAll()
+	retryCtx, cancelRetry := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancelRetry()
+	page, err := session.Fetch(retryCtx, server.URL+"/slow", "")
 	if err != nil || string(page.Body) != "<p>ok</p>" {
 		t.Fatalf("retry after deadline: %v", err)
 	}
