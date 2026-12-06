@@ -713,14 +713,17 @@ Lecture :
 - **Q8_0 est plus lent que FP16 sur CPU** (le déquantifier coûte plus que
   ce qu'il économise en mémoire sur un si petit modèle) : aucun intérêt ici.
 - **Q4_K_M va deux fois plus vite que FP16** pour une qualité quasi égale
-  (0,92 contre 0,94 en notant tout ; à égalité sur les 10 premiers). Dans la
-  même fenêtre d'environ 5 s, il affine les **10** premiers passages au lieu
-  de 5 à 6 : MRR ≈ 0,92 au lieu de ≈ 0,85. **Recommandé sur CPU**, et
+  (0,92 contre 0,94 en notant tout ; à égalité sur les 10 premiers) : à
+  temps égal il affine deux fois plus de passages. **Recommandé sur CPU**, et
   2,6 fois plus léger ; FP16 reste le choix sur GPU, où le coût est
   négligeable.
-- **`rank.deadline`** : 2 s (défaut) donne ≈ 10 passages affinés avec Q4_K_M ;
-  4 s en donnerait ≈ 14 à 20 (MRR 0,94) pour 2 s de plus avant la réponse.
-  Gain faible : 2 s reste le défaut, choix ouvert.
+- **En vrai, moins qu'au banc** : dans une recherche réelle, le reranker
+  travaille pendant que les pages sont extraites et découpées, et ralentit
+  (~1,4 s par passage contre 0,35 à 0,5 s seul) : **2 à 6 passages affinés**
+  avec `rank.deadline` à 2 s (bloc 3), soit plutôt le point « top 5 » du
+  tableau (MRR ≈ 0,83) que « top 10 ».
+- **`rank.deadline`** : 4 s doublerait à peu près les passages affinés pour 2 s
+  de plus avant la réponse. Choix ouvert ; 2 s reste le défaut.
 
 *Niveau 0* (`eval rank -size-for generator` : passages taillés pour le
 générateur Qwen3.5, contexte 16 384 ÷ 8 pages = 2 048 tokens au plus, donc
@@ -781,6 +784,22 @@ Livré (testé, `-race`) :
 - **Test d'intégration** contre un vrai `serve` :
   `BAPSEARCH_TEST_MCP_URL=http://127.0.0.1:8080/mcp go test ./internal/mcpserver -run Real`.
 
+**Validé contre un vrai `serve`** (SearXNG 2026.12.3, reranker
+bge-reranker-v2-m3 Q4_K_M, générateur Qwen3.5-2B, tout sur CPU) : le test
+d'intégration MCP passe — « Quelle est la capitale de l'Australie ? » en
+6,9 s, 11 pages lues, passages classés par le reranker en tête.
+
+Trouvé en route : **les 4 slots du reranker n'apportent rien sur CPU** (un
+passage 352 ms, quatre à la fois 1,7 s : les cœurs sont partagés), et le
+classement envoyait les passages par lots de 4 : le premier score arrivait
+après ~3 s et un lot coupé par l'échéance était perdu en entier — 3 passages
+affinés par recherche. Désormais un passage par requête, chaque score gardé
+dès qu'il arrive, et l'échauffement de `serve` **mesure** si les slots
+partagent le travail (GPU) ou font la queue (CPU) pour choisir le nombre de
+requêtes simultanées, sans réglage : 6 passages affinés sur la même
+recherche. Pendant la lecture des pages, le reranker ralentit encore (~1,4 s
+par passage : extraction et découpage occupent le CPU en même temps).
+
 Pas encore : jeton bearer pour les clients MCP (bloc 7, avec
 l'authentification).
 
@@ -834,6 +853,35 @@ Livré (testé contre un faux générateur) :
   citations valides et qui portent le fait, accord de la vérification de
   couverture avec la vérification par mots-clés. Réponses en cache.
 
+**Validé en vrai** (`bapsearch ask`, même installation) — et ce que ça a
+changé :
+
+- **Lecture du prompt très lente sur ce CPU** (Ryzen 7 5800HS, 8 threads ;
+  `llama-bench` pp512) : Qwen3.5-0.8B 132 tokens/s, Qwen3.5-2B 54, Llama
+  3.2 1B 89, SmolLM3 3B (Q4_K_M) 60, Qwen2.5-Coder 1.5B (Q4_K_M) 127 ;
+  génération 15 à 32 tokens/s. Premier essai : 7 passages pertinents, 2 100
+  tokens de prompt → **premier token à 39 s** avec le 2B. La taille du
+  prompt fixe le temps de réponse, bien plus que la recherche (~5 s).
+- D'où **`answer.deadline`** (10 s par défaut) : le temps que le générateur
+  peut passer à lire le prompt. Les passages entrent tant que leur lecture
+  tient, à la vitesse **mesurée** (les `timings` de llama.cpp : à
+  l'échauffement, puis à chaque réponse) ; le meilleur passage entre
+  toujours ; `budget` dit combien sont restés dehors faute de temps. Même
+  logique que `read.deadline` et `rank.deadline` : la seule borne est le
+  temps, et elle est annoncée, jamais silencieuse.
+- **Citations** : avec les seules consignes, le 2B ne citait **rien**. Un
+  exemple traité (question, sources, réponse citée) le fait citer, mais
+  répond alors à une question anglaise en français ; **deux exemples, un
+  français et un anglais**, le font citer chaque phrase dans la langue de la
+  question. Ils sont identiques d'un prompt à l'autre : le cache de prompt de
+  llama.cpp ne les lit qu'une fois (519 tokens lus au premier appel, 260 au
+  suivant).
+- Résultat sur la même question : **premier token à 17,5 s** (contre 46 s),
+  « La capitale de l'Australie est Canberra [1]. », citation valide,
+  couverture « yes », run complet en 21 s : recherche et lecture 4,9 s,
+  affinage jusqu'à 7,0 s, lecture du prompt 10,5 s (1 passage de 441
+  tokens ; le 2e ne tenait plus dans les 10 s).
+
 Pas encore fait : la **reformulation** (§ 6) — à mesurer avant de la mettre
 sur le chemin (sur CPU, elle occupe le générateur pendant que le reranker
 travaille), et l'outil MCP `answer` (bloc 6).
@@ -853,7 +901,7 @@ config sans toucher au code. Les mesures sont dans les sections des blocs.
 | 6 | Poids des moteurs `search.weights` | mwmbl, fynd, bing à 0,5 | poids égaux, poids mesurés | +59 % de pages utiles à 4 pages lues |
 | 7 | Classeur sans modèle `rank.cheap` | bm25 | bm25-trunc5 | trunc5 +2 hit@1 mais recule une question multi-sauts |
 | 8 | Modèle de décision conseillé (exemple de config) | bge-reranker-v2-m3 **Q4_K_M** | FP16 (GPU), Q8_0 (plus lent sur CPU) | 2× plus rapide que FP16 sur CPU, MRR 0,92 contre 0,94 |
-| 9 | Temps d'affinage après la dernière page `rank.deadline` | 2 s | 4 s | ≈ 10 passages affinés (Q4_K_M) contre ≈ 20, MRR 0,92 → 0,94 |
+| 9 | Temps d'affinage après la dernière page `rank.deadline` | 2 s | 4 s | en vrai 2 à 6 passages affinés (Q4_K_M, CPU) ; 4 s en donnerait environ deux fois plus, +2 s avant la réponse |
 | 10 | Affinage par le juge (`rank.refine = "judge"`) | jamais par défaut | le proposer sans reranker | sur CPU 5 à 10× plus lent que le reranker et moins bon : BM25 seul vaut mieux |
 | 11 | Seuil de décision du reranker | logit ≥ 0 (llama.cpp) | 0,5 pour un serveur qui renvoie des probabilités | seul llama.cpp vérifié |
 | 12 | Passages de la réponse `answer.passages` | relevant | unrejected, all | temps au premier token contre rappel ; mesure en cours |
@@ -861,3 +909,6 @@ config sans toucher au code. Les mesures sont dans les sections des blocs.
 | 14 | Vérification de couverture `answer.coverage` | generator | off | un appel court de plus après la réponse |
 | 15 | Reformulation de la requête | absente | à mesurer | sur CPU, occupe le générateur pendant l'affinage |
 | 16 | Limites par défaut du MCP | passages affinés, sinon un par page lue | — | taille de ce que reçoit le client MCP |
+| 17 | Temps de lecture du prompt `answer.deadline` | 10 s | 5 s, 20 s, 0 (le contexte seul) | sur ce CPU, 10 s = 1 passage avec le 2B, ~3 avec le 0.8B |
+| 18 | Générateur conseillé sur CPU | — (mesure en cours) | Qwen3.5-0.8B, 2B, autres | le 0.8B lit 2,4× plus vite ; la qualité des réponses tranchera |
+| 19 | Taille des passages au niveau 0 | contexte ÷ `read.sources` (2 048 tokens ici) | la dériver aussi de la vitesse de lecture | un passage de 2 048 tokens = 49 s de lecture pour le 2B ici |
