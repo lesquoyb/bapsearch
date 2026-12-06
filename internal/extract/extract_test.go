@@ -70,3 +70,19 @@ func TestBlocksFromLooseText(t *testing.T) {
 		t.Fatalf("blocks = %+v", doc.Blocks)
 	}
 }
+
+func TestAbsoluteImage(t *testing.T) {
+	for image, want := range map[string]string{
+		"/img/a.jpg":                 "https://example.org/img/a.jpg",
+		"b.png":                      "https://example.org/dir/b.png",
+		"//cdn.example.net/c.webp":   "https://cdn.example.net/c.webp",
+		"http://other.example/d.jpg": "http://other.example/d.jpg",
+		"javascript:alert(1)":        "",
+		"data:image/png;base64,AAAA": "",
+		"  ":                         "",
+	} {
+		if got := absoluteImage("https://example.org/dir/page.html", image); got != want {
+			t.Errorf("%q → %q, want %q", image, got, want)
+		}
+	}
+}

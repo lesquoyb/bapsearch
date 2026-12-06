@@ -10,8 +10,9 @@ OpenAI-compatible server (llama.cpp, vLLM, Ollama…).
 > before the next. Status: **blocks 0–4 done** (event journal, model
 > adapters, progressive search, page reading, passages sized to the models,
 > two-stage ranking, API, MCP, cited answers); **block 5** (web interface,
-> history, feedback), **block 6** (advanced mode) and **block 7** (sign-in
-> behind Caddy + Authelia, deployment) delivered.
+> history, feedback), **block 6** (advanced mode), **block 7** (sign-in
+> behind Caddy + Authelia, deployment) and **block 8** (images, dataset
+> export) delivered.
 
 ## Requirements
 
@@ -62,6 +63,7 @@ derived from the context window the model server reports.
 | `bapsearch eval rank` | Compare passage rankers (BM25 variants, rerank, judge, cascades): hit@k, MRR, time. |
 | `bapsearch eval results` | Compare which pages to read (orders of titles and snippets). |
 | `bapsearch eval answer` | Answer the corpus questions per passage mode: correct, refused, time to first token, citations. |
+| `bapsearch export-dataset [-labeled] [-o file]` | Training data for a decision model of your own: one JSON line per passage read for a question (or sub-question), with its ranks, scores, verdict, whether it was given and cited, pages opened, feedback, and the user's label. |
 | `bapsearch health [url]` | Exit 0 if a server answers (container health checks). |
 | `bapsearch version` | Print the version. |
 
@@ -159,6 +161,7 @@ migrated: a database from another version is refused with a clear message.
 | `internal/mcpserver` | MCP tools `search`, `read_page`, `find_passages`, `answer`, `deep_research`. |
 | `internal/ui`, `web/` | The web interface: embedded build, Svelte sources. |
 | `deploy/`, `Dockerfile` | Compose stack (Caddy, Authelia, SearXNG, llama.cpp) and the image. |
+| `internal/dataset` | The training-data export. |
 | `internal/check`, `internal/timeline`, `internal/eval` | Setup verification, run timing, evaluation set and measurements. |
 | `eval/questions.jsonl` | Fixed FR/EN question set used to measure each block. |
 | `contrib/chat-templates` | Chat templates with a working thinking switch. |

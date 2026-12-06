@@ -132,7 +132,7 @@ func (e trafilaturaExtractor) Extract(pageURL string, body []byte) (*Document, e
 		URL:       pageURL,
 		Title:     strings.TrimSpace(result.Metadata.Title),
 		Language:  result.Metadata.Language,
-		Image:     result.Metadata.Image,
+		Image:     absoluteImage(pageURL, result.Metadata.Image),
 		Blocks:    Blocks(result.ContentNode),
 		Extractor: e.name,
 	}
@@ -164,7 +164,7 @@ func (readabilityExtractor) Extract(pageURL string, body []byte) (*Document, err
 		URL:       pageURL,
 		Title:     strings.TrimSpace(article.Title()),
 		Language:  article.Language(),
-		Image:     article.ImageURL(),
+		Image:     absoluteImage(pageURL, article.ImageURL()),
 		Blocks:    Blocks(article.Node),
 		Extractor: "readability",
 	}
@@ -187,4 +187,26 @@ func finish(doc *Document) (*Document, error) {
 		}
 	}
 	return nil, ErrNoContent
+}
+
+// absoluteImage resolves a page's image (often a relative og:image) against
+// the page; anything but http(s) is dropped, since it ends up in an img tag.
+func absoluteImage(pageURL, image string) string {
+	image = strings.TrimSpace(image)
+	if image == "" {
+		return ""
+	}
+	base, err := url.Parse(pageURL)
+	if err != nil {
+		return ""
+	}
+	ref, err := url.Parse(image)
+	if err != nil {
+		return ""
+	}
+	abs := base.ResolveReference(ref)
+	if abs.Scheme != "http" && abs.Scheme != "https" {
+		return ""
+	}
+	return abs.String()
 }

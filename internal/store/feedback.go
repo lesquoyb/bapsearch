@@ -120,3 +120,26 @@ func (s *Store) ListRuns(ctx context.Context, user, after string, count int) (ru
 	}
 	return runs, false, rows.Err()
 }
+
+// AllRuns lists every run of every user, oldest first (dataset export).
+func (s *Store) AllRuns(ctx context.Context) ([]Run, error) {
+	rows, err := s.read.QueryContext(ctx,
+		`SELECT id, kind, input, status, created_at, updated_at, user FROM runs ORDER BY created_at, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var runs []Run
+	for rows.Next() {
+		var run Run
+		var input string
+		var created, updated int64
+		if err := rows.Scan(&run.ID, &run.Kind, &input, &run.Status, &created, &updated, &run.User); err != nil {
+			return nil, err
+		}
+		run.Input = []byte(input)
+		run.CreatedAt, run.UpdatedAt = fromMillis(created), fromMillis(updated)
+		runs = append(runs, run)
+	}
+	return runs, rows.Err()
+}

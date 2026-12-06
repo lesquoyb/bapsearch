@@ -6,10 +6,12 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -22,6 +24,7 @@ import (
 	"github.com/lesquoyb/bapsearch/internal/api"
 	"github.com/lesquoyb/bapsearch/internal/check"
 	"github.com/lesquoyb/bapsearch/internal/config"
+	"github.com/lesquoyb/bapsearch/internal/dataset"
 	"github.com/lesquoyb/bapsearch/internal/events"
 	"github.com/lesquoyb/bapsearch/internal/llm"
 	"github.com/lesquoyb/bapsearch/internal/llm/openai"
@@ -54,6 +57,8 @@ func main() {
 		err = runEval(args)
 	case "search", "ask", "research":
 		err = runSearch(args, command)
+	case "export-dataset":
+		err = runExportDataset(args)
 	case "health":
 		err = runHealth(args)
 	case "version":
@@ -79,6 +84,7 @@ func usage() {
   bapsearch ask [-config path] [-json] "question"   search -answer: a cited answer
   bapsearch research [-config path] [-json] "question"   advanced mode: sub-questions searched, then a cited answer
   bapsearch eval engines|corpus|extract|passages|rank|results|answer [flags]   measurements on the evaluation set
+  bapsearch export-dataset [-config path] [-labeled] [-o file]   training data (JSONL) from the journal and feedback
   bapsearch health [url]   exit 0 if the server answers (container health checks; default http://127.0.0.1:8080/healthz)
   bapsearch version
 
@@ -281,5 +287,46 @@ func runHealth(args []string) error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("%s: HTTP %d", url, resp.StatusCode)
 	}
+	return nil
+}
+
+// runExportDataset writes the training data of every run: one JSON line per
+// passage read for a need, with its signals and the user's label.
+func runExportDataset(args []string) error {
+	flags := flag.NewFlagSet("export-dataset", flag.ContinueOnError)
+	configPath := flags.String("config", configDefault(), "configuration file")
+	labeled := flags.Bool("labeled", false, "only the passages a user labeled useful or not")
+	output := flags.String("o", "", "output file (default: standard output)")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := config.Load(*configPath)
+	if err != nil {
+		return err
+	}
+	st, err := store.Open(cfg.Server.DataDir)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	w := io.Writer(os.Stdout)
+	if *output != "" {
+		f, err := os.Create(*output)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		w = f
+	}
+	buffered := bufio.NewWriter(w)
+	stats, err := dataset.Export(context.Background(), st, buffered, dataset.Options{Labeled: *labeled})
+	if err != nil {
+		return err
+	}
+	if err := buffered.Flush(); err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "%d runs, %d passages: %d labeled (%d useful), %d given to the generator, %d cited\n",
+		stats.Runs, stats.Records, stats.Labeled, stats.Positive, stats.Given, stats.Cited)
 	return nil
 }
