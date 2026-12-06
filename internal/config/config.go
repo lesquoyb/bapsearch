@@ -168,8 +168,11 @@ type ModelsConfig struct {
 
 // Endpoint describes one model behind an API.
 type Endpoint struct {
-	// Provider selects the adapter. Only "openai" (any OpenAI-compatible
-	// server: llama.cpp, Ollama, vLLM, LM Studio…) exists today.
+	// Provider selects the adapter: "openai" (any OpenAI-compatible server:
+	// llama.cpp, Ollama, vLLM, LM Studio…), and for the generator only
+	// "anthropic" (Claude's Messages API) or "gemini" (Gemini's
+	// OpenAI-compatible endpoint, sized by its native API). The scorer must
+	// rerank: "openai" only.
 	Provider string `toml:"provider"`
 	// BaseURL is the API base, as for the OpenAI SDK — it includes the
 	// version path, e.g. "http://localhost:8080/v1". Empty disables the endpoint.
@@ -326,9 +329,11 @@ func Load(path string) (Config, error) {
 	if !weightsDefined && !enginesDefined {
 		cfg.Search.Weights = DefaultWeights()
 	}
+	// An empty variable is unset: compose files pass optional ones empty,
+	// which must not wipe what the file says.
 	for name, apply := range envOverrides {
-		if value, ok := os.LookupEnv(name); ok {
-			apply(&cfg, strings.TrimSpace(value))
+		if value := strings.TrimSpace(os.Getenv(name)); value != "" {
+			apply(&cfg, value)
 		}
 	}
 	return cfg, cfg.Validate()
@@ -379,7 +384,11 @@ func (c Config) Validate() error {
 		problems = append(problems, "models.generator.base_url is required (e.g. http://localhost:8080/v1)")
 	}
 	switch c.Rank.RefineModel(c.Models.Scorer) {
-	case "none", "judge":
+	case "none":
+	case "judge":
+		if c.Models.Generator.Provider == "anthropic" {
+			problems = append(problems, "rank.refine = \"judge\" needs token probabilities, which the anthropic provider does not give")
+		}
 	case "rerank":
 		if !c.Models.Scorer.Enabled() {
 			problems = append(problems, "rank.refine = \"rerank\" needs [models.scorer]")
@@ -419,8 +428,16 @@ func (c Config) Validate() error {
 		if !endpoint.Enabled() {
 			continue
 		}
-		if endpoint.Provider != "openai" {
-			problems = append(problems, fmt.Sprintf("models.%s.provider %q is not supported (only \"openai\")", name, endpoint.Provider))
+		switch {
+		case endpoint.Provider == "openai":
+		case name == "generator" && (endpoint.Provider == "anthropic" || endpoint.Provider == "gemini"):
+		case name == "generator":
+			problems = append(problems, fmt.Sprintf("models.generator.provider %q is not one of openai, anthropic, gemini", endpoint.Provider))
+		default:
+			problems = append(problems, fmt.Sprintf("models.scorer.provider %q is not supported: the scorer reranks, only \"openai\" servers (llama.cpp --rerank, vLLM, TEI…) do", endpoint.Provider))
+		}
+		if endpoint.Provider != "openai" && endpoint.Model == "" {
+			problems = append(problems, fmt.Sprintf("models.%s.model is required with provider %q", name, endpoint.Provider))
 		}
 		if endpoint.ContextTokens < 0 {
 			problems = append(problems, fmt.Sprintf("models.%s.context_tokens must be >= 0", name))

@@ -5,8 +5,8 @@
 //   - Scorer: decides "does this document answer this need?" as a score;
 //     one small model covers every decision by changing the instruction.
 //
-// Adapters (OpenAI-compatible today; Anthropic and Gemini later) implement
-// these interfaces. Sizes are never configured: they come from the context
+// Adapters implement these interfaces: openai/ (any OpenAI-compatible
+// server), and for the generator anthropic/ (Claude) and gemini/. Sizes are never configured: they come from the context
 // window the server reports (ModelInfo) and from token counts.
 package llm
 

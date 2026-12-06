@@ -3,7 +3,8 @@
 Self-hosted search engine with sourced answers, built for modest hardware:
 results first, then a short answer written from the pages that were read,
 with citations. One Go binary; the models run in a separate
-OpenAI-compatible server (llama.cpp, vLLM, Ollama…).
+OpenAI-compatible server (llama.cpp, vLLM, Ollama…), or the writer is a
+hosted model (Claude, Gemini) while decisions stay local.
 
 > **Rewrite in progress.** The design is in [docs/refonte.md](docs/refonte.md)
 > and is delivered block by block, each one validated against real servers
@@ -11,15 +12,19 @@ OpenAI-compatible server (llama.cpp, vLLM, Ollama…).
 > adapters, progressive search, page reading, passages sized to the models,
 > two-stage ranking, API, MCP, cited answers); **block 5** (web interface,
 > history, feedback), **block 6** (advanced mode), **block 7** (sign-in
-> behind Caddy + Authelia, deployment) and **block 8** (images, dataset
-> export) delivered.
+> behind Caddy + Authelia, deployment), **block 8** (images, dataset
+> export) and **block 9** (Claude and Gemini as generator) delivered.
 
 ## Requirements
 
 - Go 1.26+
 - A model server with an OpenAI-compatible API for the generator, for
   example llama.cpp's `llama-server`. Thinking must be off (see
-  [bapsearch.example.toml](bapsearch.example.toml)).
+  [bapsearch.example.toml](bapsearch.example.toml)). Or a hosted generator:
+  `provider = "anthropic"` (Claude, through Anthropic's Go SDK; the key from
+  `api_key`, `ANTHROPIC_API_KEY` or `ant auth login`) or `provider =
+  "gemini"`. Their context window, output limit and token counts are read
+  from the provider, as for local servers.
 - A SearXNG instance with the JSON format on: see
   [contrib/searxng/settings.yml](contrib/searxng/settings.yml) and the
   `docker run` line in [bapsearch.example.toml](bapsearch.example.toml).
@@ -71,7 +76,8 @@ All commands take `-config path` (default: `$BAPSEARCH_CONFIG`, else
 `bapsearch.toml`). Environment overrides: `BAPSEARCH_ADDR`,
 `BAPSEARCH_DATA_DIR`, `BAPSEARCH_USER_HEADER`, `BAPSEARCH_TRUSTED_PROXIES`,
 `BAPSEARCH_MCP_TOKEN`, `BAPSEARCH_SEARXNG_URL`,
-`BAPSEARCH_GENERATOR_URL|MODEL|API_KEY`, `BAPSEARCH_SCORER_URL|MODEL|API_KEY`.
+`BAPSEARCH_GENERATOR_URL|MODEL|API_KEY`, `BAPSEARCH_SCORER_URL|MODEL|API_KEY`
+(an empty variable counts as unset).
 
 ## HTTP API
 
@@ -152,7 +158,7 @@ migrated: a database from another version is refused with a clear message.
 |---|---|
 | `cmd/bapsearch` | The binary. |
 | `internal/events`, `internal/runs`, `internal/store`, `internal/api` | Event bus and journal, run lifecycle, SQLite, HTTP. |
-| `internal/llm` | Provider interfaces; `openai/` is the OpenAI-compatible adapter. |
+| `internal/llm` | Provider interfaces; adapters `openai/` (OpenAI-compatible), `anthropic/` (Claude's Messages API), `gemini/` (Gemini). |
 | `internal/search`, `internal/fetch`, `internal/extract`, `internal/passages` | Progressive SearXNG search, page fetching, content extraction, passages sized to the models. |
 | `internal/rank` | Rankers: BM25 in memory, the decision model (rerank), the generator as yes/no judge. |
 | `internal/engine` | A search end to end: results, reading, passages, two-stage ranking, as events. |

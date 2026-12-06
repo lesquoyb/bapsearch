@@ -56,6 +56,8 @@ services:
     # No ports: reached through Caddy only.
     environment:
       BAPSEARCH_MCP_TOKEN: ${BAPSEARCH_MCP_TOKEN:-}
+      # Only for a hosted generator (provider anthropic or gemini).
+      BAPSEARCH_GENERATOR_API_KEY: ${BAPSEARCH_GENERATOR_API_KEY:-}
     volumes:
       - ./bapsearch.toml:/etc/bapsearch/bapsearch.toml:ro
       - bapsearch-data:/data

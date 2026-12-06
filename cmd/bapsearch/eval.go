@@ -225,8 +225,8 @@ func evalRank(args []string) error {
 	switch *sizeFor {
 	case "scorer":
 	case "generator":
-		generator := openai.NewGenerator(cfg.Models.Generator, nil)
-		sizer = passages.ContextShare{Generator: generator, Text: generator.TextCounter(), Pages: cfg.Read.Sources}
+		generator := newGenerator(cfg.Models.Generator)
+		sizer = passages.ContextShare{Generator: generator, Text: generator.Text, Pages: cfg.Read.Sources}
 		info, err := generator.Info(ctx)
 		if err != nil {
 			return err
@@ -258,13 +258,16 @@ func evalRank(args []string) error {
 		setup.Costly = append(setup.Costly, eval.Costly{Ranker: rank.Rerank{Scorer: scorer, Instruction: *instruction, Label: label}, Full: mode == "full"})
 	}
 	if mode := *judge; mode != "off" {
-		generator := openai.NewGenerator(cfg.Models.Generator, nil)
+		generator := newGenerator(cfg.Models.Generator)
+		if generator.Judge == nil {
+			return fmt.Errorf("-judge: the %s generator cannot answer yes/no with probabilities", cfg.Models.Generator.Provider)
+		}
 		info, err := generator.Info(ctx)
 		if err != nil {
 			return fmt.Errorf("judge: %w", err)
 		}
 		setup.Costly = append(setup.Costly, eval.Costly{
-			Ranker: rank.Judge{Model: generator, Label: cmp.Or(*judgeLabel, "judge:"+info.Model)},
+			Ranker: rank.Judge{Model: generator.Judge, Label: cmp.Or(*judgeLabel, "judge:"+info.Model)},
 			Full:   mode == "full",
 		})
 	}
@@ -311,7 +314,7 @@ func evalAnswer(args []string) error {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
-	generator := openai.NewGenerator(cfg.Models.Generator, nil)
+	generator := newGenerator(cfg.Models.Generator)
 	info, err := generator.Info(ctx)
 	if err != nil {
 		return err
@@ -329,7 +332,7 @@ func evalAnswer(args []string) error {
 		}
 		setup.Sizer = scorer
 	case "generator":
-		setup.Sizer = passages.ContextShare{Generator: generator, Text: generator.TextCounter(), Pages: cfg.Read.Sources}
+		setup.Sizer = passages.ContextShare{Generator: generator, Text: generator.Text, Pages: cfg.Read.Sources}
 		setup.SizedFor = "generator-" + strings.NewReplacer("/", "_", "\\", "_", ":", "_").Replace(info.Model)
 	default:
 		return fmt.Errorf("-size-for %q: want scorer or generator", *sizeFor)
@@ -341,7 +344,10 @@ func evalAnswer(args []string) error {
 		}
 		setup.Refine = rank.Rerank{Scorer: scorer, Label: *refineLabel}
 	case "judge":
-		setup.Refine = rank.Judge{Model: generator, Label: *refineLabel}
+		if generator.Judge == nil {
+			return fmt.Errorf("-refine judge: the %s generator cannot answer yes/no with probabilities", cfg.Models.Generator.Provider)
+		}
+		setup.Refine = rank.Judge{Model: generator.Judge, Label: *refineLabel}
 	case "none":
 	default:
 		return fmt.Errorf("-refine %q: want rerank, judge or none", *refine)
@@ -365,7 +371,7 @@ func evalAnswer(args []string) error {
 			}
 		}
 		name := mode + "@" + deadline.String()
-		a := agent.New(generator, generator.TextCounter(), agent.Config{Passages: mode, Sources: cfg.Read.Sources, Coverage: check, Deadline: deadline})
+		a := agent.New(generator, generator.Text, agent.Config{Passages: mode, Sources: cfg.Read.Sources, Coverage: check, Deadline: deadline})
 		if deadline > 0 {
 			rate, err := a.Warm(ctx)
 			if err != nil {

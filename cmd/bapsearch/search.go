@@ -46,12 +46,12 @@ func buildApp(cfg config.Config) (*app, error) {
 	if err != nil {
 		return nil, err
 	}
-	generator := openai.NewGenerator(cfg.Models.Generator, nil)
+	generator := newGenerator(cfg.Models.Generator)
 	var scorer llm.Scorer
 	// Passages are sized for the model that reads them: the scorer, or
 	// without one the generator (each page read gets an equal share of its
 	// context).
-	var sizer passages.Sizer = passages.ContextShare{Generator: generator, Text: generator.TextCounter(), Pages: cfg.Read.Sources}
+	var sizer passages.Sizer = passages.ContextShare{Generator: generator, Text: generator.Text, Pages: cfg.Read.Sources}
 	if cfg.Models.Scorer.Enabled() {
 		scorer = openai.NewScorer(cfg.Models.Scorer, nil)
 		sizer = scorer
@@ -65,7 +65,10 @@ func buildApp(cfg config.Config) (*app, error) {
 	case "rerank":
 		refine = rank.Rerank{Scorer: scorer, Instruction: cfg.Rank.Instruction}
 	case "judge":
-		refine = rank.Judge{Model: generator}
+		if generator.Judge == nil {
+			return nil, fmt.Errorf("rank.refine = \"judge\": the %s generator cannot answer yes/no with probabilities", cfg.Models.Generator.Provider)
+		}
+		refine = rank.Judge{Model: generator.Judge}
 	}
 	fetcher := fetch.New(nil)
 	provider := search.NewSearXNG(cfg.Search.SearXNGURL, cfg.Search.Engines, nil).WithWeights(cfg.Search.Weights)
@@ -80,7 +83,7 @@ func buildApp(cfg config.Config) (*app, error) {
 		Refine:         refine,
 		RefineDeadline: cfg.Rank.Deadline.Duration,
 	})
-	answerer := agent.New(generator, generator.TextCounter(), agent.Config{
+	answerer := agent.New(generator, generator.Text, agent.Config{
 		Passages: cfg.Answer.Passages,
 		Sources:  cfg.Read.Sources,
 		Coverage: cfg.Answer.Coverage,

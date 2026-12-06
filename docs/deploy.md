@@ -3,7 +3,8 @@
 bapsearch is one binary with its web interface inside. It needs:
 
 - a **SearXNG** instance with the JSON format on (`contrib/searxng/settings.yml`);
-- a **generator**: any OpenAI-compatible chat server (llama.cpp, Ollama, vLLM…);
+- a **generator**: any OpenAI-compatible chat server (llama.cpp, Ollama, vLLM…),
+  or a hosted model (Claude, Gemini: see below);
 - optionally, a **reranker** (llama.cpp `--rerank`, or any server with a
   `/rerank` endpoint): it ranks passages and decides which answer the
   question. Without one, BM25 ranks and the generator reads the best passages.
@@ -91,6 +92,17 @@ two llama.cpp services by `ghcr.io/ggml-org/llama.cpp:server-cuda` (with
 point `deploy/bapsearch.toml` at servers you already run. With several slots
 on a GPU, bapsearch measures at start-up whether scoring passages in parallel
 pays off and uses it only if it does.
+
+### Hosted generator (Claude, Gemini)
+
+Set `provider = "anthropic"` or `"gemini"` in `[models.generator]` of
+`deploy/bapsearch.toml` (examples in `bapsearch.example.toml`), put the key
+in `BAPSEARCH_GENERATOR_API_KEY` (the `.env` file), and remove the
+`generator` service (and its name from bapsearch's `depends_on`). bapsearch already reaches the Internet (it reads the
+pages), so it reaches the provider too; the reranker stays on the internal
+`models` network. What leaves the machine: the question, the passages given
+to the answer, and in the advanced mode the plan and reformulation prompts.
+The decisions (which passage answers) stay local.
 
 ### Authentik or another proxy
 

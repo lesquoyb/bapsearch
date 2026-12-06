@@ -192,7 +192,9 @@ func serve(args []string) error {
 			attrs = append(attrs, "refine_slots", r.Slots, "refine_one_ms", r.One.Milliseconds(),
 				"refine_together_ms", r.Together.Milliseconds(), "refine_parallel", r.Chosen)
 		}
-		if cfg.Answer.Deadline.Duration > 0 {
+		// Only a local server reports how fast it reads a prompt (llama.cpp
+		// timings); a hosted API would be paid a request to measure nothing.
+		if cfg.Answer.Deadline.Duration > 0 && cfg.Models.Generator.Provider == "openai" {
 			rate, err := answerer.Warm(baseCtx)
 			if err != nil {
 				logger.Warn("generator_warm_up_failed", "error", err.Error(), "hint", "run bapsearch check")
@@ -258,12 +260,13 @@ func runCheck(args []string) error {
 	ctx, cancelTimeout := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancelTimeout()
 
-	generator := openai.NewGenerator(cfg.Models.Generator, nil)
+	generator := newGenerator(cfg.Models.Generator)
 	var scorer llm.Scorer
 	if cfg.Models.Scorer.Enabled() {
 		scorer = openai.NewScorer(cfg.Models.Scorer, nil)
 	}
-	report := check.Run(ctx, cfg, generator, scorer)
+	// The adapter itself: check asks it whether it can judge.
+	report := check.Run(ctx, cfg, generator.Generator, scorer)
 	report.Print(os.Stdout)
 	if report.Failed() {
 		return errors.New("some checks failed")

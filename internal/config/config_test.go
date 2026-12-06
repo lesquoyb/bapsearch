@@ -175,3 +175,37 @@ func TestEngineWeights(t *testing.T) {
 		t.Fatalf("a weight for an engine not queried is an error, got %v", err)
 	}
 }
+
+func TestProviders(t *testing.T) {
+	for _, ok := range []string{
+		"[models.generator]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\nmodel = \"claude-opus-5-5\"\n",
+		"[models.generator]\nprovider = \"gemini\"\nbase_url = \"https://generativelanguage.googleapis.com/v1beta/openai\"\nmodel = \"gemini-2.5-flash\"\n[rank]\nrefine = \"judge\"\n",
+	} {
+		if _, err := Load(writeFile(t, ok)); err != nil {
+			t.Fatalf("%q: %v", ok, err)
+		}
+	}
+	for bad, want := range map[string]string{
+		"[models.generator]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\n":                                                             "models.generator.model is required",
+		"[models.generator]\nprovider = \"cohere\"\nbase_url = \"http://x\"\nmodel = \"m\"\n":                                                                  "not one of openai, anthropic, gemini",
+		"[models.generator]\nbase_url = \"http://x/v1\"\n[models.scorer]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\nmodel = \"m\"\n": "the scorer reranks",
+		"[models.generator]\nprovider = \"anthropic\"\nbase_url = \"https://api.anthropic.com\"\nmodel = \"m\"\n[rank]\nrefine = \"judge\"\n":                  "token probabilities",
+	} {
+		if _, err := Load(writeFile(t, bad)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%q: want %q, got %v", bad, want, err)
+		}
+	}
+}
+
+func TestEmptyEnvDoesNotWipeTheFile(t *testing.T) {
+	path := writeFile(t, "[server]\nmcp_token = \"from-file\"\n[models.generator]\nbase_url = \"http://x/v1\"\napi_key = \"key-from-file\"\n")
+	t.Setenv("BAPSEARCH_MCP_TOKEN", "")
+	t.Setenv("BAPSEARCH_GENERATOR_API_KEY", " ")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Server.MCPToken != "from-file" || cfg.Models.Generator.APIKey != "key-from-file" {
+		t.Fatalf("empty variables wiped the file: token %q, key %q", cfg.Server.MCPToken, cfg.Models.Generator.APIKey)
+	}
+}
