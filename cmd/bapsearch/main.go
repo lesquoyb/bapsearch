@@ -52,7 +52,9 @@ func main() {
 	case "eval":
 		err = runEval(args)
 	case "search":
-		err = runSearch(args)
+		err = runSearch(args, false)
+	case "ask":
+		err = runSearch(args, true)
 	case "version":
 		fmt.Println(version)
 	case "help", "-h", "--help":
@@ -72,8 +74,9 @@ func usage() {
   bapsearch [serve] [-config path]   run the server
   bapsearch check   [-config path]   verify the model servers
   bapsearch timeline [-config path] <run-id>   latency of each step of a run
-  bapsearch search [-config path] [-json] "query"   run one search, print its events and timeline
-  bapsearch eval engines|corpus|extract|passages [flags]   measurements on the evaluation set
+  bapsearch search [-config path] [-json] [-answer] "query"   run one search, print its events and timeline
+  bapsearch ask [-config path] [-json] "question"   search -answer: a cited answer
+  bapsearch eval engines|corpus|extract|passages|rank|results|answer [flags]   measurements on the evaluation set
   bapsearch version
 
 The configuration file defaults to bapsearch.toml (or $BAPSEARCH_CONFIG).
@@ -146,11 +149,11 @@ func serve(args []string) error {
 	bus := events.NewBus(st, logger)
 	manager := runs.NewManager(bus, st, logger)
 	server := api.New(bus, manager, logger)
-	searchEngine, fetcher, err := buildEngine(cfg)
+	searchEngine, fetcher, answerer, err := buildEngine(cfg)
 	if err != nil {
 		return err
 	}
-	start := searchStarter(manager, searchEngine, fetcher, cfg.Search.Language)
+	start := searchStarter(manager, searchEngine, fetcher, answerer, cfg.Search.Language)
 	server.EnableSearch(start)
 	// MCP clients (Claude Code: claude mcp add --transport http bapsearch
 	// http://host:port/mcp) get the same searches, journaled like the UI's.

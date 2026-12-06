@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lesquoyb/bapsearch/internal/agent"
 	"github.com/lesquoyb/bapsearch/internal/config"
 	"github.com/lesquoyb/bapsearch/internal/engine"
 	"github.com/lesquoyb/bapsearch/internal/events"
@@ -28,11 +29,12 @@ import (
 	"github.com/lesquoyb/bapsearch/internal/timeline"
 )
 
-// buildEngine assembles the search engine from the configuration.
-func buildEngine(cfg config.Config) (*engine.Engine, *fetch.Fetcher, error) {
+// buildEngine assembles the search engine and the agent that answers from
+// it.
+func buildEngine(cfg config.Config) (*engine.Engine, *fetch.Fetcher, *agent.Agent, error) {
 	extractor, err := extract.ByName(cfg.Read.Extractor)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	generator := openai.NewGenerator(cfg.Models.Generator, nil)
 	var scorer llm.Scorer
@@ -46,7 +48,7 @@ func buildEngine(cfg config.Config) (*engine.Engine, *fetch.Fetcher, error) {
 	}
 	cheap, err := rank.Cheap(cfg.Rank.Cheap)
 	if err != nil {
-		return nil, nil, fmt.Errorf("rank.cheap: %w", err)
+		return nil, nil, nil, fmt.Errorf("rank.cheap: %w", err)
 	}
 	var refine rank.Ranker
 	switch cfg.Rank.RefineModel(cfg.Models.Scorer) {
@@ -68,36 +70,51 @@ func buildEngine(cfg config.Config) (*engine.Engine, *fetch.Fetcher, error) {
 		Refine:         refine,
 		RefineDeadline: cfg.Rank.Deadline.Duration,
 	})
-	return e, fetcher, nil
+	answerer := agent.New(generator, generator.TextCounter(), agent.Config{
+		Passages: cfg.Answer.Passages,
+		Sources:  cfg.Read.Sources,
+		Coverage: cfg.Answer.Coverage,
+	})
+	return e, fetcher, answerer, nil
 }
 
 // searchStarter starts search runs. Each run gets its own page cache until
 // conversations exist (block 4): then the cache belongs to the conversation.
-func searchStarter(manager *runs.Manager, e *engine.Engine, fetcher *fetch.Fetcher, language string) func(context.Context, engine.SearchInput) (string, error) {
+// A search asked to answer (in.Answer) goes on to the agent once its
+// passages are ranked.
+func searchStarter(manager *runs.Manager, e *engine.Engine, fetcher *fetch.Fetcher, answerer *agent.Agent, language string) func(context.Context, engine.SearchInput) (string, error) {
 	return func(ctx context.Context, in engine.SearchInput) (string, error) {
 		if in.Language == "" {
 			in.Language = language
 		}
 		return manager.Start(ctx, "search", in, func(ctx context.Context, run *runs.Run) error {
-			_, err := e.Search(ctx, run, in, fetcher.NewSession())
-			return err
+			found, err := e.Search(ctx, run, in, fetcher.NewSession())
+			if err != nil || !in.Answer {
+				return err
+			}
+			return answerer.Answer(ctx, run, in.Query, found)
 		})
 	}
 }
 
 // runSearch runs one search from the command line, prints its events as
 // they come, then its timeline.
-func runSearch(args []string) error {
-	flags := flag.NewFlagSet("search", flag.ContinueOnError)
+func runSearch(args []string, ask bool) error {
+	name := "search"
+	if ask {
+		name = "ask"
+	}
+	flags := flag.NewFlagSet(name, flag.ContinueOnError)
 	configPath := flags.String("config", configDefault(), "configuration file")
 	asJSON := flags.Bool("json", false, "print raw events as JSON lines")
+	answer := flags.Bool("answer", ask, "write a cited answer from the passages")
 	language := flags.String("language", "", "search language (default: search.language)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	query := strings.TrimSpace(strings.Join(flags.Args(), " "))
 	if query == "" {
-		return errors.New(`usage: bapsearch search [-config path] [-json] "query"`)
+		return fmt.Errorf(`usage: bapsearch %s [-config path] [-json] [-answer] "query"`, name)
 	}
 	cfg, err := config.Load(*configPath)
 	if err != nil {
@@ -114,14 +131,14 @@ func runSearch(args []string) error {
 	defer st.Close()
 	bus := events.NewBus(st, logger)
 	manager := runs.NewManager(bus, st, logger)
-	e, fetcher, err := buildEngine(cfg)
+	e, fetcher, answerer, err := buildEngine(cfg)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
 
-	id, err := searchStarter(manager, e, fetcher, *language)(ctx, engine.SearchInput{Query: query, Language: *language})
+	id, err := searchStarter(manager, e, fetcher, answerer, *language)(ctx, engine.SearchInput{Query: query, Language: *language, Answer: *answer})
 	if err != nil {
 		return err
 	}
@@ -165,12 +182,31 @@ func runSearch(args []string) error {
 // passages to show the text of the best ones.
 type eventPrinter struct {
 	passages map[string]passages.Passage
+	// streaming is true while answer deltas are being printed inline.
+	streaming bool
 }
 
 func passageKey(url string, index int) string { return fmt.Sprintf("%s#%d", url, index) }
 
 func (pr *eventPrinter) print(start time.Time, event events.Event) {
 	elapsed := event.At.Sub(start).Round(time.Millisecond)
+	if event.Type == agent.EventAnswerDelta {
+		var p agent.AnswerDelta
+		json.Unmarshal(event.Data, &p)
+		if !pr.streaming {
+			fmt.Printf("%7s  %-16s ", elapsed, "answer")
+			pr.streaming = true
+		}
+		fmt.Print(p.Text)
+		return
+	}
+	if event.Type == agent.EventAnswerCitation {
+		return // listed with answer.done
+	}
+	if pr.streaming {
+		fmt.Println()
+		pr.streaming = false
+	}
 	var summary string
 	switch event.Type {
 	case engine.EventResultsRaw:
@@ -231,6 +267,27 @@ func (pr *eventPrinter) print(start time.Time, event events.Event) {
 				text = string(runes[:140]) + "…"
 			}
 			summary += fmt.Sprintf("\n%26s%d. [%s %.3f] %s#%d\n%29s%s", "", i+1, ref.By, ref.Score, ref.URL, ref.Index, "", text)
+		}
+	case agent.EventBudget:
+		var p agent.Budget
+		json.Unmarshal(event.Data, &p)
+		summary = fmt.Sprintf("%d sources given (%s), prompt %d of %d tokens, %d kept for the answer; left out: %d irrelevant, %d unjudged, %d no room",
+			len(p.Sources), p.Mode, p.PromptTokens, p.ContextTokens, p.ReserveTokens, p.Irrelevant, p.Unjudged, p.NoRoom)
+		if p.ModeReason != "" {
+			summary += " (" + p.ModeReason + ")"
+		}
+		for _, s := range p.Sources {
+			summary += fmt.Sprintf("\n%26s[%d] %s#%d (%s %.3f, %d tokens)", "", s.N, s.URL, s.Index, s.By, s.Score, s.Tokens)
+		}
+	case agent.EventAnswerDone:
+		var p agent.AnswerDone
+		json.Unmarshal(event.Data, &p)
+		summary = fmt.Sprintf("first token %d ms, %d ms, %d+%d tokens, cited %v", p.FirstTokenMS, p.DurationMS, p.PromptTokens, p.CompletionTokens, p.Cited)
+		if len(p.Invalid) > 0 {
+			summary += fmt.Sprintf(", INVALID %v", p.Invalid)
+		}
+		if p.FinishReason != "" && p.FinishReason != "stop" {
+			summary += ", finish " + p.FinishReason
 		}
 	default:
 		summary = string(event.Data)

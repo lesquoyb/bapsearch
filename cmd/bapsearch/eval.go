@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lesquoyb/bapsearch/internal/agent"
 	"github.com/lesquoyb/bapsearch/internal/config"
 	"github.com/lesquoyb/bapsearch/internal/eval"
 	"github.com/lesquoyb/bapsearch/internal/extract"
@@ -39,8 +40,10 @@ func runEval(args []string) error {
 		return evalRank(args[1:])
 	case "results":
 		return evalResults(args[1:])
+	case "answer":
+		return evalAnswer(args[1:])
 	default:
-		return errors.New("unknown eval " + args[0] + " (want: engines, corpus, extract, passages, rank, results)")
+		return errors.New("unknown eval " + args[0] + " (want: engines, corpus, extract, passages, rank, results, answer)")
 	}
 }
 
@@ -266,6 +269,99 @@ func evalRank(args []string) error {
 		})
 	}
 	study, err := eval.MeasureRanking(ctx, setup, pages, questions, os.Stdout)
+	if study != nil {
+		study.Print(os.Stdout)
+	}
+	return err
+}
+
+// evalAnswer writes the answer to each corpus question with each passage
+// mode, from passages ranked as a search would rank them.
+func evalAnswer(args []string) error {
+	flags := flag.NewFlagSet("eval answer", flag.ContinueOnError)
+	configPath := flags.String("config", configDefault(), "configuration file ([models.generator] answers; [models.scorer] sizes and refines)")
+	questionsPath := flags.String("questions", "eval/questions.jsonl", "evaluation set")
+	dir := flags.String("dir", "data/eval-corpus", "corpus directory")
+	extractorName := flags.String("extractor", "trafilatura", "extractor")
+	sizeFor := flags.String("size-for", "scorer", "size passages for the scorer, or for the generator (level 0)")
+	refine := flags.String("refine", "rerank", "model refining the BM25 head: rerank, judge, none")
+	refineLabel := flags.String("refine-label", "rerank", "name of the refining model in the score cache (as in eval rank)")
+	head := flags.Int("head", 10, "passages the refining model scores (what rank.deadline allows)")
+	modes := flags.String("passages", "relevant,unrejected,all", "passage modes compared")
+	coverage := flags.Bool("coverage", true, "also check whether each answer answers")
+	modelLabel := flags.String("model-label", "", "name of the generator in the answer cache (default: the served model)")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := config.Load(*configPath)
+	if err != nil {
+		return err
+	}
+	questions, err := eval.Load(*questionsPath)
+	if err != nil {
+		return err
+	}
+	pages, err := eval.LoadCorpus(*dir)
+	if err != nil {
+		return err
+	}
+	extractor, err := extract.ByName(*extractorName)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	generator := openai.NewGenerator(cfg.Models.Generator, nil)
+	info, err := generator.Info(ctx)
+	if err != nil {
+		return err
+	}
+	setup := eval.AnswerSetup{RankSetup: eval.RankSetup{Dir: *dir, Extractor: extractor, Cheap: []rank.Ranker{rank.BM25{}}},
+		Head: *head, Model: cmp.Or(*modelLabel, info.Model), Coverage: *coverage}
+	var scorer *openai.Scorer
+	if cfg.Models.Scorer.Enabled() {
+		scorer = openai.NewScorer(cfg.Models.Scorer, nil)
+	}
+	switch *sizeFor {
+	case "scorer":
+		if scorer == nil {
+			return errors.New("eval answer -size-for scorer needs [models.scorer]")
+		}
+		setup.Sizer = scorer
+	case "generator":
+		setup.Sizer = passages.ContextShare{Generator: generator, Text: generator.TextCounter(), Pages: cfg.Read.Sources}
+		setup.SizedFor = "generator-" + strings.NewReplacer("/", "_", "\\", "_", ":", "_").Replace(info.Model)
+	default:
+		return fmt.Errorf("-size-for %q: want scorer or generator", *sizeFor)
+	}
+	switch *refine {
+	case "rerank":
+		if scorer == nil {
+			return errors.New("eval answer -refine rerank needs [models.scorer]")
+		}
+		setup.Refine = rank.Rerank{Scorer: scorer, Label: *refineLabel}
+	case "judge":
+		setup.Refine = rank.Judge{Model: generator, Label: *refineLabel}
+	case "none":
+	default:
+		return fmt.Errorf("-refine %q: want rerank, judge or none", *refine)
+	}
+	check := agent.CoverageOff
+	if *coverage {
+		check = agent.CoverageGenerator
+	}
+	for _, mode := range strings.Split(*modes, ",") {
+		mode = strings.TrimSpace(mode)
+		switch mode {
+		case agent.PassagesRelevant, agent.PassagesUnrejected, agent.PassagesAll:
+		default:
+			return fmt.Errorf("-passages: unknown mode %q", mode)
+		}
+		setup.Agents = append(setup.Agents, eval.NamedAgent{Name: mode,
+			Agent: agent.New(generator, generator.TextCounter(), agent.Config{Passages: mode, Sources: cfg.Read.Sources, Coverage: check})})
+	}
+	fmt.Printf("generator %s, context %d tokens; refine %s on the BM25 top %d\n", info.Model, info.ContextTokens, *refine, *head)
+	study, err := eval.MeasureAnswers(ctx, setup, pages, questions, os.Stdout)
 	if study != nil {
 		study.Print(os.Stdout)
 	}

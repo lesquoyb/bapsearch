@@ -23,6 +23,7 @@ type Config struct {
 	Search SearchConfig `toml:"search"`
 	Read   ReadConfig   `toml:"read"`
 	Rank   RankConfig   `toml:"rank"`
+	Answer AnswerConfig `toml:"answer"`
 	Models ModelsConfig `toml:"models"`
 }
 
@@ -82,6 +83,19 @@ type RankConfig struct {
 	// Instruction is given to the decision model with the question (empty:
 	// the question alone).
 	Instruction string `toml:"instruction"`
+}
+
+// AnswerConfig covers the cited answer (docs/refonte.md § 7–8).
+type AnswerConfig struct {
+	// Passages is which ranked passages the generator reads: "relevant"
+	// (only those the decision model judged relevant; none: no answer),
+	// "unrejected" (all but those it judged irrelevant) or "all". Without a
+	// decision model every passage is a candidate. Passages go best first as
+	// long as they fit the generator's context.
+	Passages string `toml:"passages"`
+	// Coverage checks after answering whether the question was answered:
+	// "generator" (a short JSON verdict) or "off".
+	Coverage string `toml:"coverage"`
 }
 
 // RefineModel resolves Refine's default.
@@ -170,6 +184,10 @@ func Defaults() Config {
 		Rank: RankConfig{
 			Cheap:    "bm25",
 			Deadline: Duration{2 * time.Second},
+		},
+		Answer: AnswerConfig{
+			Passages: "relevant",
+			Coverage: "generator",
 		},
 		Models: ModelsConfig{
 			Generator: Endpoint{
@@ -329,6 +347,16 @@ func (c Config) Validate() error {
 	}
 	if c.Rank.Deadline.Duration < 0 {
 		problems = append(problems, "rank.deadline must not be negative")
+	}
+	switch c.Answer.Passages {
+	case "relevant", "unrejected", "all":
+	default:
+		problems = append(problems, fmt.Sprintf("answer.passages %q is not one of relevant, unrejected, all", c.Answer.Passages))
+	}
+	switch c.Answer.Coverage {
+	case "generator", "off":
+	default:
+		problems = append(problems, fmt.Sprintf("answer.coverage %q is not one of generator, off", c.Answer.Coverage))
 	}
 	for name, endpoint := range map[string]Endpoint{"generator": c.Models.Generator, "scorer": c.Models.Scorer} {
 		if !endpoint.Enabled() {

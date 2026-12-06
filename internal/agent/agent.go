@@ -158,7 +158,7 @@ type (
 // Answer writes the answer to question from what the search found.
 func (a *Agent) Answer(ctx context.Context, run engine.Emitter, question string, found engine.Found) error {
 	budget, prompt, err := a.Prepare(ctx, question, found.Passages)
-	if errors.Is(err, errNoneRelevant) {
+	if errors.Is(err, ErrNoneRelevant) {
 		none := AnswerNone{Reason: "the decision model judged no passage relevant", Judged: budget.Irrelevant}
 		for _, p := range found.Passages {
 			if p.Relevant != nil {
@@ -177,7 +177,7 @@ func (a *Agent) Answer(ctx context.Context, run engine.Emitter, question string,
 		return err
 	}
 	run.Emit(EventBudget, budget)
-	done, err := a.write(ctx, run, prompt, budget)
+	done, err := a.Write(ctx, run, prompt, budget)
 	if err != nil {
 		return err
 	}
@@ -196,7 +196,9 @@ func (a *Agent) Answer(ctx context.Context, run engine.Emitter, question string,
 	return nil
 }
 
-var errNoneRelevant = errors.New("no passage judged relevant")
+// ErrNoneRelevant: in relevant mode, no passage was judged relevant (or
+// none was read).
+var ErrNoneRelevant = errors.New("no passage judged relevant")
 
 // Prompt is what the generator is asked.
 type Prompt struct {
@@ -205,8 +207,8 @@ type Prompt struct {
 }
 
 // Prepare chooses the passages and builds the prompt. It fails with
-// errNoneRelevant (budget.Irrelevant says how many were judged) when the
-// relevant mode has nothing to give.
+// ErrNoneRelevant (budget.Irrelevant says how many were judged irrelevant)
+// when there is nothing to give.
 func (a *Agent) Prepare(ctx context.Context, question string, ranked []engine.RankedPassage) (Budget, Prompt, error) {
 	budget := Budget{Mode: a.cfg.Passages, Ranked: len(ranked)}
 	if budget.Mode == "" {
@@ -236,7 +238,7 @@ func (a *Agent) Prepare(ctx context.Context, question string, ranked []engine.Ra
 		}
 	}
 	if len(candidates) == 0 {
-		return budget, Prompt{}, errNoneRelevant
+		return budget, Prompt{}, ErrNoneRelevant
 	}
 
 	info, err := a.gen.Info(ctx)
@@ -347,8 +349,9 @@ func sourceBlock(n int, p passages.Passage) string {
 	return b.String()
 }
 
-// write streams the answer, publishing citations as they appear.
-func (a *Agent) write(ctx context.Context, run engine.Emitter, prompt Prompt, budget Budget) (AnswerDone, error) {
+// Write streams the answer to a prepared prompt, publishing its deltas and
+// citations as they appear.
+func (a *Agent) Write(ctx context.Context, run engine.Emitter, prompt Prompt, budget Budget) (AnswerDone, error) {
 	byN := make(map[int]Source, len(budget.Sources))
 	for _, s := range budget.Sources {
 		byN[s.N] = s

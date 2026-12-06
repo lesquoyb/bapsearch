@@ -697,4 +697,44 @@ Lecture :
   et dure jusqu'à `rank.deadline` après la dernière : avec la lecture à 4 s
   et `rank.deadline` à 2 s, il dispose d'environ 5 s, soit **les 5 à 6
   premiers passages en FP16**, MRR ≈ 0,85. Les versions quantifiées du
-  reranker (mesure en cours) et le juge (idem) déplacent ce point.
+  reranker déplacent ce point (ci-dessous).
+
+*Quel modèle de décision* (mêmes 1 744 passages ; bge-reranker-v2-m3
+quantifié localement depuis le FP16 ; « s/passage » = coût moyen sur ce CPU) :
+
+| bge-reranker-v2-m3 | fichier | s/passage | tout noter : MRR | top 5 : MRR, temps p50 | top 10 | top 20 |
+|---|---|---|---|---|---|---|
+| FP16 | 1,16 Go | ~0,8 | 0,94 | 0,85 — 4,0 s | 0,92 — 8,8 s | 0,95 — 16,8 s |
+| Q8_0 | 0,64 Go | ~1,0 | 0,94 | 0,85 — 4,7 s | 0,92 — 11,1 s | 0,95 — 22,8 s |
+| **Q4_K_M** | **0,44 Go** | **~0,5** | 0,92 | 0,83 — 2,5 s | **0,92 — 5,7 s** | 0,94 — 12,0 s |
+
+Lecture :
+
+- **Q8_0 est plus lent que FP16 sur CPU** (le déquantifier coûte plus que
+  ce qu'il économise en mémoire sur un si petit modèle) : aucun intérêt ici.
+- **Q4_K_M va deux fois plus vite que FP16** pour une qualité quasi égale
+  (0,92 contre 0,94 en notant tout ; à égalité sur les 10 premiers). Dans la
+  même fenêtre d'environ 5 s, il affine les **10** premiers passages au lieu
+  de 5 à 6 : MRR ≈ 0,92 au lieu de ≈ 0,85. **Recommandé sur CPU**, et
+  2,6 fois plus léger ; FP16 reste le choix sur GPU, où le coût est
+  négligeable.
+- **`rank.deadline`** : 2 s (défaut) donne ≈ 10 passages affinés avec Q4_K_M ;
+  4 s en donnerait ≈ 14 à 20 (MRR 0,94) pour 2 s de plus avant la réponse.
+  Gain faible : 2 s reste le défaut, choix ouvert.
+
+*Niveau 0* (`eval rank -size-for generator` : passages taillés pour le
+générateur Qwen3.5, contexte 16 384 ÷ 8 pages = 2 048 tokens au plus, donc
+moins de passages et plus longs : 1 293, zéro erreur de taille) : ordre de
+recherche MRR 0,50 ; **BM25 0,75** (passage-réponse premier pour 15 questions
+sur 24, dans les 3 premiers pour 20) ; bm25-trunc5 0,78. Sans aucun modèle de
+décision, le générateur reçoit donc presque toujours le passage-réponse parmi
+les premiers.
+
+*Un modèle sur l'ordre des résultats ?* (`eval results` avec le reranker FP16
+sur titre + extrait) : rerank seul 92 pages-réponses sur 8 lues (fusion
+pondérée : 113) ; RRF(ordre des moteurs, rerank) 121 et 29/30 questions avec
+au moins une page-réponse, MRR 0,80 — mais pour **8 s (p50), 17 s (p90)
+avant la première page lue**, et la comparaison flatte les ordres proches de
+l'ordre des moteurs (les pages que le corpus n'a pas téléchargées comptent
+comme sans réponse : 11 pour cet ordre, 34 pour la fusion pondérée). Pas de
+modèle sur le chemin des résultats : la fusion pondérée, gratuite, reste.
