@@ -83,8 +83,8 @@ type Scorer interface { // décision oui/non → score
 | Adaptateur | Generator | Scorer | Priorité |
 |---|---|---|---|
 | OpenAI-compatible (llama.cpp, Ollama, vLLM, LM Studio…) | `/v1/chat/completions` | `/v1/rerank` (format Jina/Cohere) si dispo, sinon LLM en oui/non, sinon BM25 | **bloc 0** |
-| Gemini | via son endpoint OpenAI-compatible d'abord | idem (pas de rerank natif) | plus tard |
-| Anthropic | Messages API native (streaming) | pas d'embeddings ni de rerank → décisions locales | plus tard |
+| Gemini | via son endpoint OpenAI-compatible ; contexte et comptes par l'API native | idem (pas de rerank natif) | **bloc 9** |
+| Anthropic | Messages API native (streaming, SDK Go officiel) | pas d'embeddings ni de rerank → décisions locales | **bloc 9** |
 
 La fenêtre de contexte est **lue sur le serveur** quand il l'expose
 (llama.cpp `/props`, Ollama `/api/show`, Gemini `models.get`), sinon déclarée
@@ -762,7 +762,7 @@ reranker. Le premier passage avait buté sur un `bad allocation` du serveur
 llama.cpp (mémoire de la machine, 15 Go, saturée par plusieurs serveurs) :
 la mesure a repris depuis le cache des scores.
 
-### Bloc 3 — API et MCP : livré, validation réelle en cours
+### Bloc 3 — API et MCP : fait
 
 Livré (testé, `-race`) :
 
@@ -770,7 +770,7 @@ Livré (testé, `-race`) :
   tout le reste arrive en événements sur `GET /api/runs/{id}/events` (SSE,
   reprise par `Last-Event-ID`, bloc 0). `{"answer": true}` enchaîne sur la
   réponse citée (bloc 4).
-- **MCP** (`/mcp`, Streamable HTTP, SDK Go officiel v0.8.0) — `claude mcp add
+- **MCP** (`/mcp`, Streamable HTTP, SDK Go officiel, v1.3.1 depuis le bloc 9) — `claude mcp add
   --transport http bapsearch http://localhost:8080/mcp` :
   - `search` : passe par le même run que l'UI (journalisé, tracé, annulé si
     le client abandonne) ; rend les résultats lus, les passages classés avec
@@ -800,10 +800,10 @@ requêtes simultanées, sans réglage : 6 passages affinés sur la même
 recherche. Pendant la lecture des pages, le reranker ralentit encore (~1,4 s
 par passage : extraction et découpage occupent le CPU en même temps).
 
-Pas encore : jeton bearer pour les clients MCP (bloc 7, avec
-l'authentification).
+Le jeton bearer des clients MCP est venu au bloc 7, avec
+l'authentification.
 
-### Bloc 4 — réponse citée : en cours
+### Bloc 4 — réponse citée : fait
 
 Livré (testé contre un faux générateur) :
 
@@ -882,9 +882,195 @@ changé :
   affinage jusqu'à 7,0 s, lecture du prompt 10,5 s (1 passage de 441
   tokens ; le 2e ne tenait plus dans les 10 s).
 
-Pas encore fait : la **reformulation** (§ 6) — à mesurer avant de la mettre
-sur le chemin (sur CPU, elle occupe le générateur pendant que le reranker
-travaille), et l'outil MCP `answer` (bloc 6).
+**Mesuré sur le corpus** (`eval answer`, 30 questions FR/EN, BM25 puis le
+reranker Q4_K_M sur les 5 premiers, CPU) : 24 questions ont un passage qui
+porte la réponse, 6 non (multi-sauts, sans réponse).
+
+| Générateur, mode | Justes | Rien | Fausses | « Pas de réponse » dit (sur 6) | 1er token p50 / p90 | Prompt p50 | Sources p50 | Citent | Fait cité |
+|---|---|---|---|---|---|---|---|---|---|
+| 2B, relevant@10s | 20/24 | 3 | 1 | 6 | 8,4 s / 11,2 s | 951 | 2 | 15/23 | 13/20 |
+| 2B, relevant@0s | 21/24 | 3 | 0 | 6 | 17,8 s / 25,2 s | 1 369 | 4 | 15/23 | 13/21 |
+| 2B, all@10s | 21/24 | 0 | 3 | 3 | 9,1 s / 10,3 s | 964 | 3 | 23/30 | 15/21 |
+| 0.8B, relevant@10s | 20/24 | 3 | 1 | 4 | 7,6 s / 11,2 s | 1 369 | 4 | 13/23 | 11/20 |
+| 0.8B, relevant@0s | 20/24 | 3 | 1 | 4 | 7,1 s / 11,2 s | 1 369 | 4 | 13/23 | 11/20 |
+| 0.8B, all@10s | 21/24 | 0 | 3 | 3 | 7,8 s / 10,4 s | 1 956 | 7 | 22/30 | 13/21 |
+
+(« Citent » : réponses qui citent une source valide ; « Fait cité » :
+réponses justes dont une citation désigne le passage qui porte le fait.
+Aucune citation invalide nulle part. La vérification de couverture est
+d'accord avec la vérification par mots-clés 21 à 26 fois sur 23 à 30.)
+
+Ce que ça dit :
+
+- **`relevant` est le bon défaut** : `all` répond à tout, donc aussi faux
+  (3 fausses au lieu de 1) et dit moins souvent qu'il n'y a pas de réponse
+  (3 sur 6 au lieu de 6 avec le 2B) ; il récite aussi de mémoire (1 à 2
+  réponses justes sans source).
+- **`answer.deadline = 10 s` est le bon défaut pour le 2B** : sans borne,
+  le premier token met deux fois plus longtemps (17,8 s au lieu de 8,4 s
+  médians, 25 s au lieu de 11 s au 90e centile) pour **une** réponse juste
+  de plus. Pour le 0.8B la borne ne change presque rien : il lit 130
+  tokens/s, 10 s couvrent déjà les ~4 passages pertinents.
+- **2B ou 0.8B** : autant de réponses justes, le même temps au premier token
+  (la borne de lecture le fixe ; le 0.8B y fait entrer deux fois plus de
+  passages). Le **2B est plus honnête** (dit « pas de réponse » 6 fois sur 6,
+  le 0.8B 4 : il a répondu une fois de mémoire et une fois faux sur une
+  question multi-sauts) et **cite mieux** (15 réponses citées sur 23 contre
+  13, le bon passage 13 fois contre 11). Conseil pour l'exemple de config :
+  le 2B ; le 0.8B pour une machine encore plus lente.
+- Biais connus : la première question de `all@10s` du 0.8B n'avait pas
+  encore de vitesse mesurée (pas de borne : 41,8 s) ; les trois dernières
+  questions du 0.8B ont tourné pendant la suite de tests Go (temps un peu
+  gonflés). Ni l'un ni l'autre ne change les conclusions.
+
+Pas encore fait : la **reformulation** de la requête (§ 6), à mesurer avant
+de la mettre sur le chemin (sur CPU, elle occupe le générateur pendant que
+le reranker travaille). L'outil MCP `answer` est venu au bloc 6.
+
+### Bloc 5 — interface web, historique, feedback : fait (commit `ce0029a`)
+
+- **Svelte 5** (runes) dans `web/`, compilé par Vite dans `internal/ui/dist`,
+  versionné et **embarqué** (`go:embed`) : le binaire se construit sans Node.
+  `make ui` le reconstruit, `make ui-test` teste le rendu.
+- **Un seul flux par run** : un `EventSource` sur
+  `/api/runs/{id}/events`, repris par `Last-Event-ID` ; aucun polling. Les
+  résultats s'affichent dès le premier moteur, puis les pages lues ou en
+  échec, les passages classés, la réponse en direct avec ses `[n]` reliés
+  aux sources (un clic fait défiler jusqu'à la source), le détail (budget,
+  temps de chaque étape). Route `#/run/<id>` : un run se rouvre et se
+  partage.
+- **Rendu sûr par construction** : tout le texte est échappé, puis les
+  quelques formats reconnus (gras, code, listes, liens http(s)) sont ajoutés ;
+  une citation devient un lien seulement si elle désigne une source. CSP
+  stricte sur la page (`default-src 'self'`, aucun script en ligne),
+  `Referrer-Policy: no-referrer`, `nosniff`.
+- **Historique** : `GET /api/runs?after=<id>`, du plus récent au plus ancien,
+  pagination par (date, id) sans trou ni doublon même à la milliseconde.
+- **Feedback** : `POST /api/runs/{id}/feedback` sur la réponse, une page, un
+  passage, ou l'ouverture d'une page (signal implicite) ; valeur 1, -1 ou 0
+  (un second clic retire). Table `feedback`, envoyé en `keepalive` (survit à
+  la fermeture de l'onglet).
+- Quand la réponse est partielle ou absente, l'UI **propose le mode
+  avancé** (bloc 6) sur la même question.
+
+Validé en rejouant un run journalisé dans le navigateur : un seul
+`EventSource`, aucune requête périodique, feedback enregistré et relu.
+Reste à faire : une recherche en direct avec les modèles depuis l'UI (le CPU
+servait aux mesures du bloc 4).
+
+### Bloc 6 — mode avancé, MCP `answer` et `deep_research` : fait (commit `f54685a`)
+
+- **`internal/research`** : le générateur **planifie** (JSON contraint :
+  sous-questions, chacune avec sa requête) ; les sous-recherches tournent en
+  parallèle, chacune classée **pour sa sous-question** (`SearchInput.Need`),
+  pas pour la question entière ; le modèle de décision tranche pour chacune
+  (répondue, en partie, sans réponse) ; celles sans réponse sont
+  **reformulées** (JSON : de nouvelles requêtes, jamais une déjà essayée) et
+  repartent au tour suivant. Arrêt : tout est couvert, `research.rounds`
+  (3), `research.deadline` (3 min) ou plus aucune requête nouvelle ; la
+  raison est publiée. Les passages sont ensuite **fusionnés** (pertinents,
+  puis non jugés, puis rejetés, à tour de rôle entre sous-questions) et
+  l'agent du bloc 4 écrit **une** réponse citée, avec en consigne les points
+  à couvrir.
+- `research.parallel = 0` : autant de sous-recherches à la fois que le
+  modèle de décision en score à la fois (mesuré à l'échauffement, bloc 3).
+- Plan impossible (modèle muet, JSON invalide) : la question elle-même
+  devient l'unique sous-question, et `plan.subquestions` le dit.
+- Événements `plan.subquestions`, `subquestion.updated`, `research.round`,
+  `research.done` ; ceux de chaque sous-recherche sont journalisés en
+  `sub.<type>` (le dataset du bloc 8 les rattache à leur sous-question).
+- Accès : `POST /api/research`, `bapsearch research`, la vue de l'UI, et
+  les outils MCP **`answer`** (réponse citée, sources numérotées) et
+  **`deep_research`** (le mode avancé, avec des notifications de progression
+  MCP pendant qu'il travaille).
+
+Testé contre de faux modèles. Reste à faire : le mesurer sur les questions
+difficiles du jeu d'évaluation (multi-sauts, comparaisons) avec les vrais
+modèles, et en régler les bornes (À trancher n° 20).
+
+### Bloc 7 — connexion, déploiement : fait (commit `4176f4b`)
+
+- **Deux installations**, décrites dans `docs/deploy.md` : personnelle
+  (écoute sur 127.0.0.1 par défaut, accès par Tailscale ou WireGuard, pas de
+  compte) ou exposée (Caddy + Authelia).
+- bapsearch ne crée ni ne vérifie de mots de passe : derrière le proxy, il
+  croit l'en-tête `Remote-User` **seulement** s'il vient d'une adresse de
+  `server.trusted_proxies`, jugée sur la connexion TCP (jamais
+  `X-Forwarded-For`) ; toute autre requête reçoit 401. Les runs
+  appartiennent à leur utilisateur (`runs.user`, schéma 3) et l'historique ne
+  montre que les siens.
+- **MCP** : jeton `server.mcp_token` (comparaison en temps constant) ; sans
+  jeton, `/mcp` ne répond qu'en local. Caddy retire les en-têtes `Remote-*`
+  entrants, et `/mcp` passe à côté d'Authelia (le jeton suffit).
+- `deploy/compose.yaml` : Caddy, Authelia 4.39, bapsearch (image distroless
+  non-root, sans port publié), SearXNG épinglé, générateur et reranker
+  llama.cpp sur un réseau `models` interne (sans accès à Internet).
+
+**Validé en vrai** (Caddy et Authelia dans Docker, bapsearch sur l'hôte) :
+pages et API renvoient vers la connexion, y compris avec un `Remote-User`
+forgé ; mauvais mot de passe refusé ; une fois connecté, pages, API et flux
+SSE passent par Caddy (`flush_interval -1`) ; un run lancé par alice lui
+appartient même avec `Remote-User: bob` forgé ; MCP 401 sans jeton, initialisé
+avec. Pas encore fait : construire l'image (`docker compose build`) et
+lancer la pile complète avec les modèles.
+
+### Bloc 8 — images, export du dataset : fait (commit `464c1b6`)
+
+- **Images** : l'image d'une page (og:image…) est résolue par rapport à
+  l'URL de la page, http(s) seulement ; l'UI les montre en carrousel au-dessus
+  des résultats (À trancher n° 21 : elles viennent directement des sites).
+- **`bapsearch export-dataset [-labeled] [-o fichier]`** : une ligne JSON par
+  (besoin, passage) lu — question, besoin (la sous-question en mode avancé),
+  texte, tokens, rang et classeur, scores par classeur, décision, numéro de
+  source s'il a été donné au générateur, cité ou non, page ouverte, feedback
+  sur le passage, la page et la réponse, couverture, et le **label** (1, 0,
+  ou null sans avis). Tout reste sur la machine ; c'est la matière du futur
+  modèle de décision maison (§ 10).
+
+Validé sur les données réelles : 4 runs, 569 passages, 1 labellisé (utile),
+8 donnés au générateur, 1 cité ; le passage labellisé porte son score de
+rerank (8,30), « pertinent », source 1, cité, feedback +1 sur la réponse,
+couverture « yes ».
+
+### Bloc 9 — Claude et Gemini comme générateur : livré (testé contre de faux serveurs)
+
+- **`provider = "anthropic"`** (`internal/llm/anthropic`) : Messages API par
+  le **SDK Go officiel** (v2.18.0) — texte en streaming (la réflexion, si le
+  modèle en renvoie, arrive comme `Reasoning`), consignes système, réponse
+  contrainte par un schéma JSON (`output_config.format`) ; contexte et
+  limite de sortie lus dans l'**API Models** (`max_input_tokens`,
+  `max_tokens`) ; comptes **exacts** par `count_tokens` ; compteur de texte
+  calibré (un échantillon compté exactement, puis l'usage de chaque réponse,
+  le rapport le plus haut). `max_tokens` est obligatoire : le plafond de
+  l'appelant dans la limite du modèle, sinon la limite elle-même — tirée du
+  modèle, pas d'une constante. Pas de `temperature` (refusée par les
+  modèles actuels). `extra_body` s'ajoute clé par clé (par exemple
+  `output_config = { effort = "low" }`) sans jamais écraser ce que
+  bapsearch envoie. « prompt is too long » devient un dépassement de contexte
+  typé ; un refus du modèle, une erreur qui donne sa catégorie. Clé :
+  `api_key`, sinon `ANTHROPIC_API_KEY` ou `ant auth login`. Il ne peut pas
+  juger (pas de probabilités de tokens) : `rank.refine = "judge"` est
+  refusé à la lecture de la config.
+- **`provider = "gemini"`** (`internal/llm/gemini`) : génération par son
+  endpoint OpenAI-compatible (l'adaptateur openai : streaming, schéma JSON,
+  juge) ; l'**API native** donne le contexte et la limite de sortie
+  (`models.get` : `inputTokenLimit`, `outputTokenLimit`) et les comptes
+  exacts (`countTokens`, avec repli sur l'estimation si elle refuse).
+- Le **scorer reste local** (rerank OpenAI-compatible) : les décisions ne
+  quittent pas la machine ; seuls partent la question, les passages donnés à
+  la réponse, et les prompts du plan, des reformulations et de la
+  couverture.
+- **Pas validé contre les vrais services** : aucun appel réel (chacun coûte,
+  et aucune clé n'a été utilisée). À faire avec une clé : `bapsearch check`,
+  puis `bapsearch ask`.
+- Effets de bord : le SDK Anthropic exige le SDK MCP ≥ v1.3 → passé de v0.8.0
+  à v1.3.1 (tests MCP verts) ; binaire +6,6 Mo (23,3 → 29,9 Mo, strippé).
+- Limites vues en route : `answer.deadline` n'a pas d'effet (une API
+  distante ne publie pas sa vitesse de lecture : seul le contexte borne le
+  prompt) ; avec 1 M tokens de contexte, `answer.passages = "all"` peut
+  envoyer un prompt énorme (coût) — `relevant`, le défaut, le garde petit ;
+  Claude Opus 5.5 réfléchit toujours (adaptatif), l'effort se règle par
+  `extra_body`.
 
 ### À trancher — récapitulatif des choix ouverts
 
@@ -904,11 +1090,18 @@ config sans toucher au code. Les mesures sont dans les sections des blocs.
 | 9 | Temps d'affinage après la dernière page `rank.deadline` | 2 s | 4 s | en vrai 2 à 6 passages affinés (Q4_K_M, CPU) ; 4 s en donnerait environ deux fois plus, +2 s avant la réponse |
 | 10 | Affinage par le juge (`rank.refine = "judge"`) | jamais par défaut | le proposer sans reranker | sur CPU 5 à 10× plus lent que le reranker et moins bon : BM25 seul vaut mieux |
 | 11 | Seuil de décision du reranker | logit ≥ 0 (llama.cpp) | 0,5 pour un serveur qui renvoie des probabilités | seul llama.cpp vérifié |
-| 12 | Passages de la réponse `answer.passages` | relevant | unrejected, all | temps au premier token contre rappel ; mesure en cours |
+| 12 | Passages de la réponse `answer.passages` | relevant | unrejected, all | mesuré : `all` +2 fausses, dit deux fois moins « pas de réponse », +1 juste ; `relevant` gardé |
 | 13 | Réserve pour la réponse | part d'une page (contexte ÷ `read.sources`) | — | réponses longues coupées (`finish length`) si trop petite |
 | 14 | Vérification de couverture `answer.coverage` | generator | off | un appel court de plus après la réponse |
 | 15 | Reformulation de la requête | absente | à mesurer | sur CPU, occupe le générateur pendant l'affinage |
 | 16 | Limites par défaut du MCP | passages affinés, sinon un par page lue | — | taille de ce que reçoit le client MCP |
-| 17 | Temps de lecture du prompt `answer.deadline` | 10 s | 5 s, 20 s, 0 (le contexte seul) | sur ce CPU, 10 s = 1 passage avec le 2B, ~3 avec le 0.8B |
-| 18 | Générateur conseillé sur CPU | — (mesure en cours) | Qwen3.5-0.8B, 2B, autres | le 0.8B lit 2,4× plus vite ; la qualité des réponses tranchera |
+| 17 | Temps de lecture du prompt `answer.deadline` | 10 s | 5 s, 20 s, 0 (le contexte seul) | mesuré avec le 2B : 0 double le premier token (17,8 s au lieu de 8,4 s médians) pour +1 juste sur 24 |
+| 18 | Générateur conseillé sur CPU | Qwen3.5-2B | Qwen3.5-0.8B, autres | mesuré : autant de justes, même 1er token ; le 2B dit mieux « pas de réponse » (6/6 contre 4/6) et cite mieux |
 | 19 | Taille des passages au niveau 0 | contexte ÷ `read.sources` (2 048 tokens ici) | la dériver aussi de la vitesse de lecture | un passage de 2 048 tokens = 49 s de lecture pour le 2B ici |
+| 20 | Bornes du mode avancé `research.*` | 3 tours, 3 min, parallèle mesuré | 2 tours / 1 min ; sous-recherches une à une | temps total contre sous-questions couvertes ; pas encore mesuré sur le jeu d'éval |
+| 21 | Images des résultats | chargées par le navigateur depuis les sites | relayées par bapsearch, pas d'images | les sites voient l'IP du lecteur (pas le referrer : `no-referrer`) |
+| 22 | Proxy d'authentification d'exemple | Caddy + Authelia | Authentik, oauth2-proxy, Tailscale seul | tout proxy qui pose un en-tête d'utilisateur convient ; un seul documenté en détail |
+| 23 | Adaptateur Anthropic | SDK Go officiel | HTTP direct (~250 lignes) | suit l'API (version, connexion `ant`, reprises) contre +6,6 Mo et le SDK MCP imposé en v1.3 |
+| 24 | Effort de Claude | celui du modèle (medium pour Opus 5.5) | `low` par `extra_body` | latence et coût contre qualité ; non mesuré |
+| 25 | Cache de prompt Anthropic sur le début fixe (consignes + exemples) | absent | `cache_control` sur ce début | ~1 000 tokens, près du minimum cachable : gain faible pour du code en plus |
+| 26 | Refus de Claude (`stop_reason: refusal`) | erreur, avec sa catégorie | repli côté serveur (`fallbacks`, en bêta) | une réponse d'un autre modèle contre un échec franc |
