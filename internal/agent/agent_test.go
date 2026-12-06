@@ -110,7 +110,7 @@ func TestPrepareKeepsRelevantPassages(t *testing.T) {
 		passage("https://c", 2, "construite en 1889", yes()),
 		passage("https://d", 0, "pas encore jugé", nil),
 	}
-	budget, prompt, err := a.Prepare(context.Background(), "hauteur de la tour Eiffel ?", ranked)
+	budget, prompt, err := a.Prepare(context.Background(), "hauteur de la tour Eiffel ?", engine.Found{Passages: ranked})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,12 +135,12 @@ func TestPrepareKeepsRelevantPassages(t *testing.T) {
 	}
 
 	a.cfg.Passages = PassagesUnrejected
-	budget, _, err = a.Prepare(context.Background(), "q", ranked)
+	budget, _, err = a.Prepare(context.Background(), "q", engine.Found{Passages: ranked})
 	if err != nil || len(budget.Sources) != 3 || budget.Irrelevant != 1 || budget.Unjudged != 0 {
 		t.Fatalf("unrejected: %+v, %v", budget, err)
 	}
 	a.cfg.Passages = PassagesAll
-	budget, _, err = a.Prepare(context.Background(), "q", ranked)
+	budget, _, err = a.Prepare(context.Background(), "q", engine.Found{Passages: ranked})
 	if err != nil || len(budget.Sources) != 4 || budget.Irrelevant != 0 {
 		t.Fatalf("all: %+v, %v", budget, err)
 	}
@@ -148,7 +148,7 @@ func TestPrepareKeepsRelevantPassages(t *testing.T) {
 
 func TestPrepareWithoutDecisionsGivesEverything(t *testing.T) {
 	a := New(&fakeGen{context: 4000}, wordCounter{}, Config{Passages: PassagesRelevant, Sources: 8})
-	budget, _, err := a.Prepare(context.Background(), "q", []engine.RankedPassage{passage("https://a", 0, "un", nil), passage("https://b", 0, "deux", nil)})
+	budget, _, err := a.Prepare(context.Background(), "q", engine.Found{Passages: []engine.RankedPassage{passage("https://a", 0, "un", nil), passage("https://b", 0, "deux", nil)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,7 @@ func TestPrepareStopsAtTheContext(t *testing.T) {
 	}
 	gen := &fakeGen{context: 800}
 	a := New(gen, wordCounter{}, Config{Passages: PassagesRelevant, Sources: 4})
-	budget, prompt, err := a.Prepare(context.Background(), "q", ranked)
+	budget, prompt, err := a.Prepare(context.Background(), "q", engine.Found{Passages: ranked})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +182,7 @@ func TestPrepareStopsAtTheContext(t *testing.T) {
 
 func TestPrepareTooSmallSaysWhy(t *testing.T) {
 	a := New(&fakeGen{context: 60}, wordCounter{}, Config{Passages: PassagesAll, Sources: 2})
-	_, _, err := a.Prepare(context.Background(), "q", []engine.RankedPassage{passage("https://a", 0, strings.Repeat("mot ", 50), nil)})
+	_, _, err := a.Prepare(context.Background(), "q", engine.Found{Passages: []engine.RankedPassage{passage("https://a", 0, strings.Repeat("mot ", 50), nil)}})
 	if err == nil || !strings.Contains(err.Error(), "context") {
 		t.Fatalf("err = %v", err)
 	}
@@ -288,7 +288,7 @@ func TestPrepareFitsTheReadingTime(t *testing.T) {
 	gen := &fakeGen{context: 100000}
 	a := New(gen, wordCounter{}, Config{Passages: PassagesRelevant, Sources: 4, Deadline: 25 * time.Second})
 	a.rate = 10 // tokens/s: 250 tokens in 25 s, the question included
-	budget, _, err := a.Prepare(context.Background(), "q", ranked)
+	budget, _, err := a.Prepare(context.Background(), "q", engine.Found{Passages: ranked})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,13 +300,20 @@ func TestPrepareFitsTheReadingTime(t *testing.T) {
 	}
 
 	a.rate = 1 // not even one passage in time: the best one still goes in
-	budget, _, err = a.Prepare(context.Background(), "q", ranked)
-	if err != nil || len(budget.Sources) != 1 || budget.NoTime != 5 {
+	budget, _, err = a.Prepare(context.Background(), "q", engine.Found{Passages: ranked})
+	if err != nil || len(budget.Sources) != 1 || budget.NoTime != 5 || budget.OverTime != 1 {
+		t.Fatalf("budget = %+v, %v", budget, err)
+	}
+
+	// The search asks to keep its first three (the best of each
+	// sub-question): they go in past the time bound, the others do not.
+	budget, _, err = a.Prepare(context.Background(), "q", engine.Found{Passages: ranked, Keep: 3})
+	if err != nil || len(budget.Sources) != 3 || budget.NoTime != 3 || budget.OverTime != 3 || budget.Sources[2].Index != 2 {
 		t.Fatalf("budget = %+v, %v", budget, err)
 	}
 
 	a.cfg.Deadline = 0 // no time bound: the context decides
-	budget, _, err = a.Prepare(context.Background(), "q", ranked)
+	budget, _, err = a.Prepare(context.Background(), "q", engine.Found{Passages: ranked})
 	if err != nil || len(budget.Sources) != 6 || budget.NoTime != 0 {
 		t.Fatalf("budget = %+v, %v", budget, err)
 	}

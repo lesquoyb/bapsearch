@@ -69,8 +69,9 @@ type Config struct {
 	// Deadline bounds the time the generator may spend reading the prompt
 	// (the wait for the first token once passages are ranked): passages go
 	// in only as long as their reading fits, at the speed measured on the
-	// server's previous requests. The best passage always goes in. 0: only
-	// the context bounds the prompt.
+	// server's previous requests. The best passage always goes in, and the
+	// ones the search asks to keep (engine.Found.Keep). 0: only the context
+	// bounds the prompt.
 	Deadline time.Duration
 }
 
@@ -128,6 +129,10 @@ type (
 		Unjudged   int `json:"unjudged"`
 		NoRoom     int `json:"no_room"`
 		NoTime     int `json:"no_time"`
+		// OverTime passages were given although their reading passes the
+		// time bound: the best one, and those the search asked to keep
+		// (engine.Found.Keep: the best of each sub-question).
+		OverTime int `json:"over_time,omitempty"`
 		// ReadTokensPerS is the reading speed the time bound used (0: none);
 		// ReadTokens the tokens the server is expected to read (the prompt
 		// minus its cached start).
@@ -178,7 +183,7 @@ type (
 
 // Answer writes the answer to question from what the search found.
 func (a *Agent) Answer(ctx context.Context, run engine.Emitter, question string, found engine.Found) error {
-	budget, prompt, err := a.Prepare(ctx, question, found.Passages)
+	budget, prompt, err := a.Prepare(ctx, question, found)
 	if errors.Is(err, ErrNoneRelevant) {
 		none := AnswerNone{Reason: "the decision model judged no passage relevant", Judged: budget.Irrelevant}
 		for _, p := range found.Passages {
@@ -230,8 +235,14 @@ type Prompt struct {
 // Prepare chooses the passages and builds the prompt. It fails with
 // ErrNoneRelevant (budget.Irrelevant says how many were judged irrelevant)
 // when there is nothing to give.
-func (a *Agent) Prepare(ctx context.Context, question string, ranked []engine.RankedPassage) (Budget, Prompt, error) {
+func (a *Agent) Prepare(ctx context.Context, question string, found engine.Found) (Budget, Prompt, error) {
+	ranked := found.Passages
 	budget := Budget{Mode: a.cfg.Passages, Ranked: len(ranked)}
+	// Read whatever the time: the best passage, and the first found.Keep.
+	keep := map[engine.PassageKey]bool{}
+	for _, p := range ranked[:min(max(found.Keep, 0), len(ranked))] {
+		keep[engine.PassageKey{URL: p.URL, Index: p.Index}] = true
+	}
 	if budget.Mode == "" {
 		budget.Mode = PassagesRelevant
 	}
@@ -298,9 +309,12 @@ func (a *Agent) Prepare(ctx context.Context, question string, ranked []engine.Ra
 			budget.NoRoom++
 			continue
 		}
-		if timeRoom >= 0 && len(given) > 0 && used+count.Tokens > timeRoom {
-			budget.NoTime++
-			continue
+		if timeRoom >= 0 && used+count.Tokens > timeRoom {
+			if len(given) > 0 && !keep[engine.PassageKey{URL: p.URL, Index: p.Index}] {
+				budget.NoTime++
+				continue
+			}
+			budget.OverTime++
 		}
 		used += count.Tokens
 		given = append(given, source(len(given)+1, p, count.Tokens))

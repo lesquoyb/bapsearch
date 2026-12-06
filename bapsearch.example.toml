@@ -67,9 +67,11 @@ deadline = "10s"        # time the generator may spend reading the prompt (measu
 
 # Advanced mode: the question is broken into sub-questions, each is searched,
 # those the pages do not answer are searched again with new queries, then one
-# cited answer is written from the best passages of each.
+# cited answer is written from the best passages of each (the best of each
+# is read even past answer.deadline). A sub-question that needs another's
+# answer waits for it and is rewritten with it before being searched.
 [research]
-rounds = 3          # search rounds at most
+rounds = 3          # searches of one sub-question at most (new queries while unanswered)
 deadline = "3m"     # time for planning and searching (the answer then has answer.deadline)
 parallel = 0        # sub-questions searched at once; 0: as many as the decision model scores at once
 

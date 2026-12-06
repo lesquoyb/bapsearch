@@ -105,6 +105,11 @@ type Found struct {
 	Results  []search.Result
 	Passages []RankedPassage
 	Ranked   PassagesRanked
+	// Keep is how many of the first Passages the answer reads even past
+	// its reading-time bound (answer.deadline), as long as the context
+	// holds them: the advanced mode keeps the best passage of each
+	// sub-question. 0: the best passage alone, as for any search.
+	Keep int
 }
 
 // Event payloads.

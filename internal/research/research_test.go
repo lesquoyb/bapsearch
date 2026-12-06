@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +21,7 @@ type planner struct {
 	mu       sync.Mutex
 	plan     string
 	rewrites []string
+	resolves []string
 	calls    []string
 }
 
@@ -41,6 +43,14 @@ func (g *planner) Stream(_ context.Context, req llm.ChatRequest, _ func(llm.Delt
 		}
 		reply := g.rewrites[0]
 		g.rewrites = g.rewrites[1:]
+		return llm.Result{Content: reply}, nil
+	case ResolvePrompt:
+		g.calls = append(g.calls, "resolve:"+req.Messages[1].Content)
+		if len(g.resolves) == 0 {
+			return llm.Result{}, errors.New("server down")
+		}
+		reply := g.resolves[0]
+		g.resolves = g.resolves[1:]
 		return llm.Result{Content: reply}, nil
 	}
 	return llm.Result{}, errors.New("unexpected prompt")
@@ -272,5 +282,105 @@ func TestSubquestionUpdatesShareNothing(t *testing.T) {
 	want := `searching["bad 1"] unanswered["bad 1"] pending["bad 1","good 2"] searching["bad 1","good 2"] answered["bad 1","good 2"]`
 	if got := strings.Join(states, " "); got != want {
 		t.Fatalf("updates:\n got %s\nwant %s", got, want)
+	}
+}
+
+func TestDependentSubquestionsWaitAndAreRewritten(t *testing.T) {
+	gen := &planner{
+		// The third needs the first two (3 itself, 9 and the duplicate's
+		// own number are not earlier sub-questions: dropped).
+		plan: `{"subquestions":[
+			{"question":"Qui a écrit X ?","query":"good author","after":[]},
+			{"question":"Qui est le père de l'auteur de X ?","query":"bad father of the author","after":[1]},
+			{"question":"Qui a écrit X ?","query":"dup","after":[]},
+			{"question":"Quel était le métier du père de l'auteur de X ?","query":"bad job","after":[2,3,9,4]}]}`,
+		resolves: []string{
+			`{"subquestions":[{"id":2,"known":"Zola","question":"Qui est le père de Zola ?","query":"good father zola"}]}`,
+			`{"subquestions":[{"id":3,"known":"François Zola","question":"Quel était le métier de François Zola ?","query":"good job francois"}]}`,
+		},
+	}
+	s := &searcher{}
+	a := &answerer{}
+	rec := &recorder{}
+	if err := New(gen, s, a, nil, nil, Config{Rounds: 1}).Run(context.Background(), rec, Input{Query: "Métier du père de l'auteur de X ?"}); err != nil {
+		t.Fatal(err)
+	}
+	plan := rec.last(EventPlan).(Plan)
+	if len(plan.Subquestions) != 3 || plan.Subquestions[0].State != StatePending ||
+		plan.Subquestions[1].State != StateWaiting || !slices.Equal(plan.Subquestions[1].After, []int{1}) ||
+		!slices.Equal(plan.Subquestions[2].After, []int{1, 2}) {
+		t.Fatalf("plan = %+v", plan.Subquestions)
+	}
+	var queries []string
+	for _, in := range s.searched {
+		queries = append(queries, in.Query+"|"+in.Need)
+	}
+	want := []string{"good author|Qui a écrit X ?", "good father zola|Qui est le père de Zola ?", "good job francois|Quel était le métier de François Zola ?"}
+	if !slices.Equal(queries, want) {
+		t.Fatalf("searched (query|need):\n got %q\nwant %q", queries, want)
+	}
+	if len(gen.calls) != 3 || !strings.Contains(gen.calls[1], `"passage": "Qui a écrit X ?"`) ||
+		!strings.Contains(gen.calls[2], `"passage": "Qui est le père de Zola ?"`) || !strings.Contains(gen.calls[2], `"id": 3`) {
+		t.Fatalf("generator calls = %q", gen.calls)
+	}
+	resolved := rec.data[EventResolved]
+	if len(resolved) != 2 {
+		t.Fatalf("%d resolutions", len(resolved))
+	}
+	second := resolved[1].(Resolution)
+	if second.ID != 3 || second.Planned != "Quel était le métier du père de l'auteur de X ?" || second.Question != "Quel était le métier de François Zola ?" ||
+		len(second.Read) != 2 || second.Known != "François Zola" || second.Read[0].Sub != 1 || second.Read[1].URL != "https://good-father-zola" || second.Error != "" {
+		t.Fatalf("resolution = %+v", second)
+	}
+	done := rec.last(EventDone).(Done)
+	if done.Rounds != 3 || done.Answered != 3 || done.Stopped != StopCovered || done.Kept != 3 {
+		t.Fatalf("done = %+v: one round per link of the chain, each answered", done)
+	}
+	if !strings.Contains(a.question, "- Quel était le métier de François Zola ?") || a.found.Keep != 3 {
+		t.Fatalf("synthesis: question %q, keep %d", a.question, a.found.Keep)
+	}
+	last := rec.last(EventSubquestion).(Subquestion)
+	if last.ID != 3 || last.Planned == "" || last.State != StateAnswered {
+		t.Fatalf("last update = %+v", last)
+	}
+}
+
+func TestDependentSubquestionSearchedAsPlanned(t *testing.T) {
+	// What it needs finds nothing: no rewrite is asked, it is searched as
+	// the plan wrote it.
+	gen := &planner{plan: `{"subquestions":[{"question":"A ?","query":"none a","after":[]},{"question":"B de A ?","query":"good b","after":[1]}]}`}
+	s := &searcher{}
+	rec := &recorder{}
+	New(gen, s, &answerer{}, nil, nil, Config{Rounds: 1}).Run(context.Background(), rec, Input{Query: "B de A ?"})
+	if len(gen.calls) != 1 || len(s.searched) != 2 || s.searched[1].Query != "good b" {
+		t.Fatalf("calls %q, searched %+v", gen.calls, s.searched)
+	}
+	r := rec.last(EventResolved).(Resolution)
+	if r.ID != 2 || r.Error == "" || r.Question != "B de A ?" || len(r.Read) != 0 {
+		t.Fatalf("resolution = %+v", r)
+	}
+	if done := rec.last(EventDone).(Done); done.Stopped != StopRounds || done.Answered != 1 || done.Unanswered != 1 {
+		t.Fatalf("done = %+v", done)
+	}
+
+	// The generator fails: searched as planned too, the error said.
+	gen = &planner{plan: `{"subquestions":[{"question":"A ?","query":"good a","after":[]},{"question":"B de A ?","query":"good b","after":[1]}]}`}
+	s = &searcher{}
+	rec = &recorder{}
+	New(gen, s, &answerer{}, nil, nil, Config{Rounds: 1}).Run(context.Background(), rec, Input{Query: "B de A ?"})
+	if r := rec.last(EventResolved).(Resolution); !strings.Contains(r.Error, "server down") || len(s.searched) != 2 || s.searched[1].Query != "good b" {
+		t.Fatalf("resolution = %+v, searched %+v", r, s.searched)
+	}
+}
+
+func TestWaitingSubquestionOutOfTime(t *testing.T) {
+	gen := &planner{plan: `{"subquestions":[{"question":"A ?","query":"good a","after":[]},{"question":"B de A ?","query":"good b","after":[1]}]}`}
+	s := &searcher{delay: time.Second}
+	rec := &recorder{}
+	a := &answerer{}
+	New(gen, s, a, nil, nil, Config{Rounds: 3, Deadline: 50 * time.Millisecond}).Run(context.Background(), rec, Input{Query: "B de A ?"})
+	done := rec.last(EventDone).(Done)
+	if done.Stopped != StopTime || len(s.searched) != 1 || rec.data[EventResolved] != nil {
+		t.Fatalf("done = %+v, searched %d: out of time, the waiting one is not searched", done, len(s.searched))
 	}
 }

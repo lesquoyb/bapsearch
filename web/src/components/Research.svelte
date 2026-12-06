@@ -11,6 +11,7 @@
 
   const stateLabel = {
     pending: 'en attente',
+    waiting: 'attend une réponse',
     searching: 'recherche…',
     answered: 'couverte',
     partly: 'partielle',
@@ -27,6 +28,12 @@
         <li class="sub {s.state}">
           <span>{s.question}</span>
           <span class="badge">{stateLabel[s.state] || s.state}</span>
+          {#if s.after?.length && s.state === 'waiting'}
+            <div class="muted small">après la sous-question {s.after.join(', ')}</div>
+          {/if}
+          {#if s.planned}
+            <div class="muted small">prévue : {s.planned}</div>
+          {/if}
           {#if s.queries?.length > 1}
             <div class="muted small">requêtes : {s.queries.join(' · ')}</div>
           {/if}

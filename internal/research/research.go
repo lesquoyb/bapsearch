@@ -3,10 +3,17 @@
 // not answer are searched again with new words, and the answer is written
 // from the best passages of every sub-question.
 //
+// A sub-question that needs the answer to an earlier one ("the father of the
+// author of Germinal" needs the author) waits for it: once the earlier one is
+// answered, the generator rewrites it from the passage that answers ("the
+// father of Émile Zola"), so that its search and the decision model's
+// judgement are about the right thing.
+//
 // Whether a sub-question is answered is the decision model's call (a passage
 // it judges relevant), which costs no generator call; the generator plans,
-// rewrites the queries that failed, and writes the synthesis. Rounds and
-// time are bounded, and the reason the search stopped is published.
+// rewrites the dependent sub-questions and the queries that failed, and
+// writes the synthesis. Searches and time are bounded, and the reason the
+// search stopped is published.
 package research
 
 import (
@@ -14,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -26,10 +34,11 @@ import (
 
 // Event types.
 const (
-	EventPlan        = "plan.subquestions"   // the sub-questions and their first queries
-	EventSubquestion = "subquestion.updated" // a sub-question's state changed
-	EventRound       = "research.round"      // a search round ended
-	EventDone        = "research.done"       // searching is over; the synthesis follows
+	EventPlan        = "plan.subquestions"    // the sub-questions and their first queries
+	EventSubquestion = "subquestion.updated"  // a sub-question's state changed
+	EventResolved    = "subquestion.resolved" // a dependent sub-question rewritten with earlier answers
+	EventRound       = "research.round"       // a search round ended
+	EventDone        = "research.done"        // searching is over; the synthesis follows
 	// A sub-search's own events are published as "sub.<type>" with a
 	// SubEvent payload, so the journal keeps every trace without mixing
 	// them with the run's own.
@@ -39,6 +48,7 @@ const (
 // Sub-question states.
 const (
 	StatePending    = "pending"
+	StateWaiting    = "waiting" // for the answers of the sub-questions in After
 	StateSearching  = "searching"
 	StateAnswered   = "answered"   // a passage was judged relevant
 	StatePartly     = "partly"     // passages were read, none could be judged
@@ -49,7 +59,7 @@ const (
 // Why the search stopped.
 const (
 	StopCovered = "covered"      // every sub-question is answered (or cannot be judged)
-	StopRounds  = "rounds"       // research.rounds rounds were searched
+	StopRounds  = "rounds"       // a sub-question left unanswered was searched research.rounds times
 	StopTime    = "deadline"     // research.deadline was reached
 	StopNoQuery = "no new query" // the generator found no query not tried yet
 )
@@ -64,8 +74,10 @@ type Input struct {
 
 // Config bounds the search.
 type Config struct {
-	// Rounds is the most search rounds: the first searches every
-	// sub-question, the next ones only those still unanswered.
+	// Rounds is the most searches of one sub-question: its first query,
+	// then new ones while it is not answered. A sub-question waiting for
+	// another's answer is searched after it, so a research takes as many
+	// rounds as its longest chain needs.
 	Rounds int
 	// Deadline bounds planning and searching (not the synthesis, which has
 	// its own answer.deadline).
@@ -116,6 +128,34 @@ type (
 		Passages int    `json:"passages"`
 		Relevant int    `json:"relevant"`
 		Error    string `json:"error,omitempty"`
+		// After lists the sub-questions whose answers this one needs: it
+		// waits for them, then is rewritten with their answers (Planned
+		// keeps the question as the plan wrote it).
+		After   []int  `json:"after,omitempty"`
+		Planned string `json:"planned,omitempty"`
+
+		// stuck: the generator found no new query for it.
+		stuck bool
+	}
+	Resolution struct {
+		ID int `json:"id"`
+		// Planned is the sub-question as the plan wrote it; Question and
+		// Query, as it is searched: rewritten with the answers of the
+		// sub-questions in After, or unchanged (Error says why).
+		Planned  string `json:"planned"`
+		Question string `json:"question"`
+		Query    string `json:"query"`
+		// Read is the passage of each sub-question in After that the
+		// generator read; Known, what it says they answer.
+		Read       []ReadPassage `json:"read,omitempty"`
+		Known      string        `json:"known,omitempty"`
+		Error      string        `json:"error,omitempty"`
+		DurationMS int64         `json:"duration_ms"`
+	}
+	ReadPassage struct {
+		Sub   int    `json:"sub"`
+		URL   string `json:"url"`
+		Index int    `json:"index"`
 	}
 	Plan struct {
 		Subquestions []Subquestion `json:"subquestions"`
@@ -137,7 +177,10 @@ type (
 		Unanswered int    `json:"unanswered"`
 		Stopped    string `json:"stopped"`
 		// Passages is how many distinct passages go to the synthesis.
-		Passages   int   `json:"passages"`
+		Passages int `json:"passages"`
+		// Kept is how many of them the answer reads whatever its time bound:
+		// the best of each sub-question.
+		Kept       int   `json:"kept"`
 		DurationMS int64 `json:"duration_ms"`
 	}
 	SubEvent struct {
@@ -200,58 +243,45 @@ func (r *Researcher) Run(ctx context.Context, run engine.Emitter, in Input) erro
 	}
 
 	done := Done{}
-	todo := make([]int, len(st.subs))
-	for i := range todo {
-		todo[i] = i
-	}
-	for round := 1; ; round++ {
-		roundStart := time.Now()
-		r.searchRound(searchCtx, run, in, session, st, todo, round)
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		ids := make([]int, len(todo))
-		for i, j := range todo {
-			ids[i] = st.subs[j].ID
-		}
-		run.Emit(EventRound, Round{Round: round, Searched: ids, DurationMS: time.Since(roundStart).Milliseconds()})
-		done.Rounds = round
-
-		todo = todo[:0]
-		for i, s := range st.subs {
-			if s.State == StateUnanswered {
-				todo = append(todo, i)
+	for round := 0; ; {
+		if todo := st.pending(); len(todo) > 0 {
+			if round > 0 && searchCtx.Err() != nil {
+				done.Stopped = StopTime
+				break
 			}
+			round++
+			roundStart := time.Now()
+			r.searchRound(searchCtx, run, in, session, st, todo, round)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			ids := make([]int, len(todo))
+			for i, j := range todo {
+				ids[i] = st.subs[j].ID
+			}
+			run.Emit(EventRound, Round{Round: round, Searched: ids, DurationMS: time.Since(roundStart).Milliseconds()})
+			done.Rounds = round
 		}
-		if len(todo) == 0 {
-			done.Stopped = StopCovered
+		resolve, rewrite := st.next(rounds)
+		if len(resolve) == 0 && len(rewrite) == 0 {
+			done.Stopped = st.stopped(rounds)
 			break
 		}
 		if searchCtx.Err() != nil {
 			done.Stopped = StopTime
 			break
 		}
-		if round >= rounds {
-			done.Stopped = StopRounds
-			break
+		if len(resolve) > 0 {
+			r.resolve(searchCtx, run, st, resolve)
 		}
-		if !r.rewrite(searchCtx, run, st, todo) {
-			done.Stopped = StopNoQuery
-			if searchCtx.Err() != nil {
-				done.Stopped = StopTime
-			}
-			break
-		}
-		// Only the sub-questions given a new query are searched again.
-		todo = todo[:0]
-		for i, s := range st.subs {
-			if s.State == StatePending {
-				todo = append(todo, i)
-			}
+		if len(rewrite) > 0 {
+			r.rewrite(searchCtx, run, st, rewrite)
 		}
 	}
 
-	found := engine.Found{Passages: st.merge()}
+	found := engine.Found{}
+	found.Passages, found.Keep = st.merge()
+	done.Kept = found.Keep
 	for _, s := range st.subs {
 		switch s.State {
 		case StateAnswered:
@@ -365,36 +395,120 @@ func (r *Researcher) searchOne(ctx context.Context, run engine.Emitter, in Input
 func (s *Subquestion) copy() Subquestion {
 	c := *s
 	c.Queries = append([]string(nil), s.Queries...)
+	c.After = append([]int(nil), s.After...)
 	return c
+}
+
+// pending lists the sub-questions to search.
+func (st *state) pending() []int {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	var todo []int
+	for i, s := range st.subs {
+		if s.State == StatePending {
+			todo = append(todo, i)
+		}
+	}
+	return todo
+}
+
+// next lists the waiting sub-questions whose dependencies are settled (to
+// rewrite with their answers) and the unanswered ones that may be searched
+// again (to give a new query).
+func (st *state) next(rounds int) (resolve, rewrite []int) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for i, s := range st.subs {
+		switch s.State {
+		case StateUnanswered:
+			if st.searchable(s, rounds) {
+				rewrite = append(rewrite, i)
+			}
+		case StateWaiting:
+			if st.settled(s.After, rounds) {
+				resolve = append(resolve, i)
+			}
+		}
+	}
+	return resolve, rewrite
+}
+
+// searchable: unanswered, with searches left and a chance of a new query.
+func (st *state) searchable(s *Subquestion, rounds int) bool {
+	return s.State == StateUnanswered && len(s.Queries) < rounds && !s.stuck
+}
+
+// settled reports whether none of the sub-questions ids will be searched
+// again.
+func (st *state) settled(ids []int, rounds int) bool {
+	for _, id := range ids {
+		s := st.subs[id-1]
+		switch s.State {
+		case StateAnswered, StatePartly, StateFailed:
+		case StateUnanswered:
+			if st.searchable(s, rounds) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// stopped says why nothing is left to search.
+func (st *state) stopped(rounds int) string {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	reason := StopCovered
+	for _, s := range st.subs {
+		if s.State != StateUnanswered {
+			continue
+		}
+		if len(s.Queries) >= rounds {
+			return StopRounds
+		}
+		reason = StopNoQuery
+	}
+	return reason
+}
+
+// ordered is the pool of sub-question i, best first: judged relevant by
+// score, then unjudged in the order they were ranked, then judged
+// irrelevant. The caller holds st.mu.
+func (st *state) ordered(i int) []engine.RankedPassage {
+	entries := make([]*pooled, 0, len(st.pools[i]))
+	for _, e := range st.pools[i] {
+		entries = append(entries, e)
+	}
+	sort.SliceStable(entries, func(a, b int) bool {
+		ra, rb := rank(entries[a].p), rank(entries[b].p)
+		if ra != rb {
+			return ra < rb
+		}
+		if ra == 1 { // unjudged: the order they were ranked in
+			return entries[a].first < entries[b].first
+		}
+		return entries[a].p.Score > entries[b].p.Score
+	})
+	list := make([]engine.RankedPassage, len(entries))
+	for j, e := range entries {
+		list[j] = e.p
+	}
+	return list
 }
 
 // merge interleaves the sub-questions' passages, the best of each first, so
 // that the synthesis's budget gives every sub-question its best passage
-// before any gets a second.
-func (st *state) merge() []engine.RankedPassage {
+// before any gets a second. keep is how many come first that way: the
+// answer reads them whatever its time bound.
+func (st *state) merge() (merged []engine.RankedPassage, keep int) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	lists := make([][]engine.RankedPassage, len(st.pools))
-	for i, pool := range st.pools {
-		entries := make([]*pooled, 0, len(pool))
-		for _, e := range pool {
-			entries = append(entries, e)
-		}
-		sort.SliceStable(entries, func(a, b int) bool {
-			ra, rb := rank(entries[a].p), rank(entries[b].p)
-			if ra != rb {
-				return ra < rb
-			}
-			if ra == 1 { // unjudged: the order they were ranked in
-				return entries[a].first < entries[b].first
-			}
-			return entries[a].p.Score > entries[b].p.Score
-		})
-		for _, e := range entries {
-			lists[i] = append(lists[i], e.p)
-		}
+	for i := range st.pools {
+		lists[i] = st.ordered(i)
 	}
-	var merged []engine.RankedPassage
 	taken := map[engine.PassageKey]bool{}
 	for depth := 0; ; depth++ {
 		more := false
@@ -410,8 +524,11 @@ func (st *state) merge() []engine.RankedPassage {
 				merged = append(merged, p)
 			}
 		}
+		if depth == 0 {
+			keep = len(merged)
+		}
 		if !more {
-			return merged
+			return merged, keep
 		}
 	}
 }
@@ -428,9 +545,9 @@ func rank(p engine.RankedPassage) int {
 }
 
 // PlanPrompt asks for the sub-questions.
-const PlanPrompt = `You prepare a web search. Break the user's question into the sub-questions that must be answered to answer it fully, written in the language of the question. A simple question is its own single sub-question: do not add aspects the question does not ask about. For each sub-question, give a web search query: the few words a search engine needs to find pages that answer it.`
+const PlanPrompt = `You prepare a web search. Break the user's question into the sub-questions that must be answered to answer it fully, written in the language of the question. A simple question is its own single sub-question: do not add aspects the question does not ask about. For each sub-question, give a web search query: the few words a search engine needs to find pages that answer it. The sub-questions are numbered from 1 in the order you give them. When one needs the answer to an earlier one (which country hosted an event, before the population of that country), put the earlier one's number in its after list and write it with the reference as it stands: it is rewritten with the answer once that is found. Otherwise its after list is empty.`
 
-var planSchema = json.RawMessage(`{"type":"object","properties":{"subquestions":{"type":"array","minItems":1,"items":{"type":"object","properties":{"question":{"type":"string"},"query":{"type":"string"}},"required":["question","query"],"additionalProperties":false}}},"required":["subquestions"],"additionalProperties":false}`)
+var planSchema = json.RawMessage(`{"type":"object","properties":{"subquestions":{"type":"array","minItems":1,"items":{"type":"object","properties":{"question":{"type":"string"},"query":{"type":"string"},"after":{"type":"array","items":{"type":"integer"}}},"required":["question","query","after"],"additionalProperties":false}}},"required":["subquestions"],"additionalProperties":false}`)
 
 func (r *Researcher) plan(ctx context.Context, question string) Plan {
 	start := time.Now()
@@ -449,24 +566,45 @@ func (r *Researcher) plan(ctx context.Context, question string) Plan {
 		Subquestions []struct {
 			Question string `json:"question"`
 			Query    string `json:"query"`
+			After    []int  `json:"after"`
 		} `json:"subquestions"`
 	}
 	if err := json.Unmarshal([]byte(result.Content), &out); err != nil {
 		return fallback(fmt.Sprintf("the plan is not the JSON asked for: %v", err))
 	}
 	plan := Plan{By: "generator"}
-	seen := map[string]bool{}
-	for _, s := range out.Subquestions {
+	seen := map[string]int{}
+	// ids maps the generator's numbering (from 1) to the kept sub-questions'
+	// IDs: a duplicate is the one it repeats, an empty one 0.
+	ids := make([]int, len(out.Subquestions))
+	for n, s := range out.Subquestions {
 		q, query := strings.TrimSpace(s.Question), strings.TrimSpace(s.Query)
-		if q == "" || seen[strings.ToLower(q)] {
+		if q == "" {
 			continue
 		}
-		seen[strings.ToLower(q)] = true
+		if id, dup := seen[strings.ToLower(q)]; dup {
+			ids[n] = id
+			continue
+		}
+		id := len(plan.Subquestions) + 1
+		seen[strings.ToLower(q)], ids[n] = id, id
 		if query == "" {
 			query = q
 		}
-		plan.Subquestions = append(plan.Subquestions, Subquestion{ID: len(plan.Subquestions) + 1, Question: q, Query: query,
-			Queries: []string{query}, State: StatePending})
+		// Only earlier sub-questions: no cycle can wait forever.
+		var after []int
+		for _, a := range s.After {
+			if a >= 1 && a <= n && ids[a-1] != 0 && ids[a-1] != id && !slices.Contains(after, ids[a-1]) {
+				after = append(after, ids[a-1])
+			}
+		}
+		slices.Sort(after)
+		state := StatePending
+		if len(after) > 0 {
+			state = StateWaiting
+		}
+		plan.Subquestions = append(plan.Subquestions, Subquestion{ID: id, Question: q, Query: query,
+			Queries: []string{query}, State: state, After: after})
 	}
 	if len(plan.Subquestions) == 0 {
 		return fallback("the plan has no sub-question")
@@ -480,10 +618,10 @@ const RewritePrompt = `You improve web searches. The pages found for each sub-qu
 
 var rewriteSchema = json.RawMessage(`{"type":"object","properties":{"queries":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},"query":{"type":"string"}},"required":["id","query"],"additionalProperties":false}}},"required":["queries"],"additionalProperties":false}`)
 
-// rewrite gives the sub-questions in todo new queries; it reports whether
-// at least one got a query not tried yet (the others are left out of the
-// next round).
-func (r *Researcher) rewrite(ctx context.Context, run engine.Emitter, st *state, todo []int) bool {
+// rewrite gives the sub-questions in todo new queries. Those it gives no
+// query not tried yet are not searched again (unless the time ran out: the
+// search stops anyway).
+func (r *Researcher) rewrite(ctx context.Context, run engine.Emitter, st *state, todo []int) {
 	type item struct {
 		ID       int      `json:"id"`
 		Question string   `json:"question"`
@@ -501,8 +639,8 @@ func (r *Researcher) rewrite(ctx context.Context, run engine.Emitter, st *state,
 		Messages:   []llm.Message{{Role: "system", Content: RewritePrompt}, {Role: "user", Content: string(input)}},
 		JSONSchema: rewriteSchema,
 	}, nil)
-	if err != nil {
-		return false
+	if ctx.Err() != nil {
+		return
 	}
 	var out struct {
 		Queries []struct {
@@ -510,12 +648,18 @@ func (r *Researcher) rewrite(ctx context.Context, run engine.Emitter, st *state,
 			Query string `json:"query"`
 		} `json:"queries"`
 	}
-	if json.Unmarshal([]byte(result.Content), &out) != nil {
-		return false
+	if err == nil {
+		json.Unmarshal([]byte(result.Content), &out)
 	}
-	fresh := false
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	defer func() {
+		for _, i := range todo {
+			if s := st.subs[i]; s.State == StateUnanswered {
+				s.stuck = true
+			}
+		}
+	}()
 	for _, q := range out.Queries {
 		query := strings.TrimSpace(q.Query)
 		for _, i := range todo {
@@ -526,11 +670,117 @@ func (r *Researcher) rewrite(ctx context.Context, run engine.Emitter, st *state,
 			s.Query = query
 			s.Queries = append(s.Queries, query)
 			s.State = StatePending
-			fresh = true
 			run.Emit(EventSubquestion, s.copy())
 		}
 	}
-	return fresh
+}
+
+// ResolvePrompt asks to rewrite the sub-questions that need earlier answers.
+// The answer comes first in the schema: written before the rewrite, it is
+// there to be copied into it (a small model asked for the rewrite alone
+// kept the reference as it stood).
+const ResolvePrompt = `You prepare web searches. Each sub-question below refers to the answers of earlier sub-questions, given with the passage that answers each best. For each sub-question: first, in known, write in a few words what the passages answer to the earlier sub-questions (a name, a place, a date). Then write the sub-question again so that it stands alone, its reference to the earlier answer replaced by what known says, in the language of the sub-question. Last, give its web search query in the same language: the few words a search engine needs. When the passages do not answer, known is empty and the sub-question stays as it is.`
+
+var resolveSchema = json.RawMessage(`{"type":"object","properties":{"subquestions":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},"known":{"type":"string"},"question":{"type":"string"},"query":{"type":"string"}},"required":["id","known","question","query"],"additionalProperties":false}}},"required":["subquestions"],"additionalProperties":false}`)
+
+// resolve rewrites the waiting sub-questions in todo with the answers of the
+// sub-questions they need: the generator reads the best passage of each.
+// They are then searched, rewritten or as planned (when nothing answered
+// what they need, or the generator failed). Out of time, they stay waiting.
+func (r *Researcher) resolve(ctx context.Context, run engine.Emitter, st *state, todo []int) {
+	start := time.Now()
+	type earlier struct {
+		Question string `json:"question"`
+		Title    string `json:"title,omitempty"`
+		Passage  string `json:"passage"`
+	}
+	type item struct {
+		ID       int       `json:"id"`
+		Question string    `json:"question"`
+		Earlier  []earlier `json:"earlier"`
+	}
+	var items []item
+	read := map[int][]ReadPassage{}
+	st.mu.Lock()
+	for _, i := range todo {
+		s := st.subs[i]
+		it := item{ID: s.ID, Question: s.Question}
+		for _, id := range s.After {
+			list := st.ordered(id - 1)
+			if len(list) == 0 || rank(list[0]) == 2 {
+				continue // nothing answers it
+			}
+			best := list[0]
+			it.Earlier = append(it.Earlier, earlier{Question: st.subs[id-1].Question, Title: best.Title, Passage: best.Body})
+			read[s.ID] = append(read[s.ID], ReadPassage{Sub: id, URL: best.URL, Index: best.Index})
+		}
+		if len(it.Earlier) > 0 {
+			items = append(items, it)
+		}
+	}
+	st.mu.Unlock()
+
+	type rewritten struct{ known, question, query string }
+	results := map[int]rewritten{}
+	failure := ""
+	if len(items) > 0 {
+		input, _ := json.MarshalIndent(items, "", "  ")
+		result, err := r.gen.Stream(ctx, llm.ChatRequest{
+			Messages:   []llm.Message{{Role: "system", Content: ResolvePrompt}, {Role: "user", Content: string(input)}},
+			JSONSchema: resolveSchema,
+		}, nil)
+		var out struct {
+			Subquestions []struct {
+				ID       int    `json:"id"`
+				Known    string `json:"known"`
+				Question string `json:"question"`
+				Query    string `json:"query"`
+			} `json:"subquestions"`
+		}
+		switch {
+		case ctx.Err() != nil:
+			return
+		case err != nil:
+			failure = "the rewrite failed: " + err.Error()
+		default:
+			if err := json.Unmarshal([]byte(result.Content), &out); err != nil {
+				failure = fmt.Sprintf("the rewrite is not the JSON asked for: %v", err)
+			}
+		}
+		for _, o := range out.Subquestions {
+			results[o.ID] = rewritten{strings.TrimSpace(o.Known), strings.TrimSpace(o.Question), strings.TrimSpace(o.Query)}
+		}
+	}
+	duration := time.Since(start).Milliseconds()
+
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for _, i := range todo {
+		s := st.subs[i]
+		event := Resolution{ID: s.ID, Planned: s.Question, Read: read[s.ID], DurationMS: duration}
+		o, ok := results[s.ID]
+		event.Known = o.known
+		switch {
+		case len(read[s.ID]) == 0:
+			event.Error = "the sub-questions it needs found no answer"
+		case failure != "":
+			event.Error = failure
+		case !ok || o.question == "":
+			event.Error = "the generator did not rewrite it"
+		default:
+			if o.query == "" {
+				o.query = o.question
+			}
+			if o.question != s.Question {
+				s.Planned = s.Question
+			}
+			s.Question, s.Query, s.Queries = o.question, o.query, []string{o.query}
+		}
+		s.State = StatePending
+		event.Question, event.Query = s.Question, s.Query
+		run.Emit(EventResolved, event)
+		run.Emit(EventSubquestion, s.copy())
+	}
 }
 
 func tried(queries []string, query string) bool {

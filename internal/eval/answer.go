@@ -278,7 +278,7 @@ func (o answerOutcome) record(m *AnswerMethod, q Question, hasAnswer bool, ranke
 }
 
 func answerOne(ctx context.Context, setup AnswerSetup, cache *answerCache, variant NamedAgent, q Question, ranked []engine.RankedPassage) (answerOutcome, error) {
-	budget, prompt, err := variant.Agent.Prepare(ctx, q.Question, ranked)
+	budget, prompt, err := variant.Agent.Prepare(ctx, q.Question, engine.Found{Passages: ranked})
 	if errors.Is(err, agent.ErrNoneRelevant) {
 		return answerOutcome{None: true, Budget: budget}, nil
 	}

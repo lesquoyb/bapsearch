@@ -103,8 +103,9 @@ type RankConfig struct {
 // searched, those not answered searched again with new queries, then a
 // cited synthesis.
 type ResearchConfig struct {
-	// Rounds is the most search rounds (the first searches every
-	// sub-question; the next ones, those still unanswered).
+	// Rounds is the most searches of one sub-question: its first query,
+	// then new ones while it is not answered. A sub-question that needs
+	// another's answer is searched after it.
 	Rounds int `toml:"rounds"`
 	// Deadline bounds planning and searching; the synthesis then has its
 	// own answer.deadline.
@@ -128,7 +129,8 @@ type AnswerConfig struct {
 	// Deadline bounds the time the generator spends reading the prompt
 	// (the wait for the first token once passages are ranked): passages go
 	// in as long as their reading fits, at the server's measured speed; the
-	// best one always does. "0s": only the context bounds the prompt.
+	// best one always does (in the advanced mode, the best of each
+	// sub-question). "0s": only the context bounds the prompt.
 	Deadline Duration `toml:"deadline"`
 }
 

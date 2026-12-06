@@ -988,6 +988,39 @@ Testé contre de faux modèles. Reste à faire : le mesurer sur les questions
 difficiles du jeu d'évaluation (multi-sauts, comparaisons) avec les vrais
 modèles, et en régler les bornes (À trancher n° 20).
 
+**Validé en direct (2026-12-06, 2B + reranker Q4_K_M)** : `bapsearch research`
+« capitale de l'Australie » → réponse citée juste en 36 s. Mais « profession
+du père de l'auteur de Germinal » → **réponse fausse** (« un mineur »). Causes
+lues dans le journal : la sous-question « profession du père de l'auteur de
+Germinal » gardait la référence non résolue, donc le reranker jugeait non
+pertinents les passages sur le père de Zola (« son père, ingénieur de
+profession » à −3,25) et pertinents des passages du roman (faux positifs à
+logit ≥ 0) ; à 50 tok/s, `answer.deadline` ne laissait lire que 2 sources.
+Corrigé ensuite :
+
+- **Sous-questions dépendantes** : le plan donne `after` (les sous-questions
+  dont la réponse est nécessaire) ; une telle sous-question **attend**
+  (`waiting`), puis le générateur la **réécrit** avec la réponse lue dans le
+  meilleur passage de chacune (`subquestion.resolved` : `known`, question et
+  requête réécrites, passages lus). Rien de trouvé ou générateur en échec :
+  cherchée telle que planifiée. `research.rounds` borne désormais les
+  recherches **d'une** sous-question (une chaîne prend autant de tours que
+  de maillons).
+- **Le meilleur passage de chaque sous-question** est lu par la synthèse même
+  au-delà d'`answer.deadline` (`engine.Found.Keep`, `budget.over_time`,
+  `research.done.kept`).
+- Relancé : plan en 2 sous-questions (la 2e après la 1re), réponse **juste**
+  (« son père était un ingénieur [2] », couverture « yes », 34 s de recherche
+  + 11 s de réponse). Mais le 2B avait gardé la référence en réécrivant (la
+  requête anglaise a trouvé la page par chance) : la réécriture demande
+  maintenant d'abord la réponse (`known`), puis la question. Ce dernier
+  réglage n'est pas encore mesuré en direct.
+
+Le mode simple a aussi été validé en direct dans l'UI (bloc 5) : « hauteur de
+la tour Eiffel » → réponse citée en 21,9 s (premier mot à 10,0 s), couverture
+vérifiée, feedback enregistré ; sans passage pertinent, l'UI dit « pas de
+réponse » et propose le mode avancé ; une citation invalide est signalée.
+
 ### Bloc 7 — connexion, déploiement : fait (commit `4176f4b`)
 
 - **Deux installations**, décrites dans `docs/deploy.md` : personnelle
