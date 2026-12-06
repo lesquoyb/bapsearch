@@ -26,6 +26,19 @@ type Store interface {
 	SetRunStatus(id, status string, at time.Time, done func(error)) error
 }
 
+type userKey struct{}
+
+// WithUser marks ctx as a request of user: the runs it starts are theirs.
+func WithUser(ctx context.Context, user string) context.Context {
+	return context.WithValue(ctx, userKey{}, user)
+}
+
+// User is the user of a request ("" without users).
+func User(ctx context.Context) string {
+	user, _ := ctx.Value(userKey{}).(string)
+	return user
+}
+
 // Func is the body of a run.
 type Func func(ctx context.Context, run *Run) error
 
@@ -93,7 +106,7 @@ func (m *Manager) Start(ctx context.Context, kind string, input any, fn Func) (s
 	id := NewID()
 	now := m.now().UTC()
 	if err := m.store.CreateRun(ctx, store.Run{
-		ID: id, Kind: kind, Input: inputJSON, Status: store.StatusRunning, CreatedAt: now, UpdatedAt: now,
+		ID: id, Kind: kind, Input: inputJSON, Status: store.StatusRunning, CreatedAt: now, UpdatedAt: now, User: User(ctx),
 	}); err != nil {
 		return "", fmt.Errorf("creating run: %w", err)
 	}

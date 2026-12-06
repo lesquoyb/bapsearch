@@ -1,0 +1,23 @@
+# bapsearch in the compose stack. Everything not set here has the defaults
+# of bapsearch.example.toml (read it for what each setting does).
+
+[server]
+# The address and data directory come from the image (:8080, /data).
+user_header = "Remote-User"            # set by Authelia through Caddy
+trusted_proxies = ["172.30.0.10"]      # Caddy's address in compose.yaml
+# mcp_token comes from BAPSEARCH_MCP_TOKEN (.env).
+
+[search]
+searxng_url = "http://searxng:8080"
+engines = ["google cse", "yandex", "mwmbl", "fynd", "bing"]   # measure yours: bapsearch eval engines
+
+[models.generator]
+base_url = "http://generator:8080/v1"
+model = "generator"
+
+[models.generator.extra_body]
+chat_template_kwargs = { enable_thinking = false }
+
+[models.scorer]
+base_url = "http://reranker:8080/v1"
+model = "reranker"

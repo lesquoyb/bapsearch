@@ -1,0 +1,8 @@
+# Copy to users.yml. Hash each password with:
+#   docker run --rm authelia/authelia:4.39 authelia crypto hash generate argon2 --password 'the password'
+users:
+  alice:
+    displayname: 'Alice'
+    password: '$argon2id$v=19$m=65536,t=3,p=4$REPLACE_WITH_THE_GENERATED_HASH'
+    email: 'alice@example.com'
+    groups: []

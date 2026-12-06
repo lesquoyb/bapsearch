@@ -80,24 +80,25 @@ func (s *Store) queryFeedback(ctx context.Context, query string, args ...any) ([
 	return list, rows.Err()
 }
 
-// ListRuns lists runs newest first, at most count of them. after is the id
-// of the last run of the previous page (empty for the first page); more is
-// true when older runs remain.
-func (s *Store) ListRuns(ctx context.Context, after string, count int) (runs []Run, more bool, err error) {
+// ListRuns lists a user's runs newest first, at most count of them. after
+// is the id of the last run of the previous page (empty for the first
+// page); more is true when older runs remain.
+func (s *Store) ListRuns(ctx context.Context, user, after string, count int) (runs []Run, more bool, err error) {
 	if count <= 0 {
 		return nil, false, errors.New("list runs: count must be positive")
 	}
-	where, args := "", []any{}
+	where, args := "WHERE user = ?", []any{user}
 	if after != "" {
 		last, err := s.GetRun(ctx, after)
 		if err != nil {
 			return nil, false, err
 		}
 		at := unixMillis(last.CreatedAt)
-		where, args = "WHERE created_at < ? OR (created_at = ? AND id < ?)", []any{at, at, after}
+		where += " AND (created_at < ? OR (created_at = ? AND id < ?))"
+		args = append(args, at, at, after)
 	}
 	rows, err := s.read.QueryContext(ctx,
-		`SELECT id, kind, input, status, created_at, updated_at FROM runs `+where+` ORDER BY created_at DESC, id DESC LIMIT ?`,
+		`SELECT id, kind, input, status, created_at, updated_at, user FROM runs `+where+` ORDER BY created_at DESC, id DESC LIMIT ?`,
 		append(args, count+1)...)
 	if err != nil {
 		return nil, false, err
@@ -107,7 +108,7 @@ func (s *Store) ListRuns(ctx context.Context, after string, count int) (runs []R
 		var run Run
 		var input string
 		var created, updated int64
-		if err := rows.Scan(&run.ID, &run.Kind, &input, &run.Status, &created, &updated); err != nil {
+		if err := rows.Scan(&run.ID, &run.Kind, &input, &run.Status, &created, &updated, &run.User); err != nil {
 			return nil, false, err
 		}
 		run.Input = []byte(input)

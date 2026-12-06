@@ -6,10 +6,12 @@ CREATE TABLE runs (
     input      TEXT NOT NULL,          -- JSON of the request that started it
     status     TEXT NOT NULL,          -- running | done | failed | cancelled
     created_at INTEGER NOT NULL,       -- unix milliseconds
-    updated_at INTEGER NOT NULL
+    updated_at INTEGER NOT NULL,
+    user       TEXT NOT NULL DEFAULT '' -- who started it (the proxy's user header); '' without users
 );
 
 CREATE INDEX runs_created_at ON runs (created_at);
+CREATE INDEX runs_user_created_at ON runs (user, created_at);
 
 -- Append-only journal. It feeds live clients (resume with Last-Event-ID),
 -- replays past runs identically, times each step, and is the raw material

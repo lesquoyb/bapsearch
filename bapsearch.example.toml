@@ -5,8 +5,17 @@
 # Run `bapsearch check` after any change to verify the model servers.
 
 [server]
-addr = ":8080"
+addr = "127.0.0.1:8080"   # this machine only; behind a proxy (deploy/), the proxy's network
 data_dir = "data"
+# Users: bapsearch keeps no passwords. Behind an authenticating proxy (Caddy +
+# Authelia, see deploy/), name the header it sets to the signed-in user and
+# the addresses it connects from; every other request is then refused.
+# Without users, keep the server private (localhost, Tailscale, WireGuard).
+# user_header = "Remote-User"
+# trusted_proxies = ["172.16.0.0/12"]
+# MCP clients cannot sign in through a page: they send this token
+# (Authorization: Bearer). Empty: /mcp answers this machine only.
+# mcp_token = ""                       # or BAPSEARCH_MCP_TOKEN; e.g. openssl rand -hex 32
 
 # Where web results come from. SearXNG needs the JSON format enabled; use
 # contrib/searxng/settings.yml:

@@ -9,12 +9,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lesquoyb/bapsearch/internal/runs"
 	"github.com/lesquoyb/bapsearch/internal/store"
 )
 
 // HistoryStore is what the history and feedback routes read and write.
 type HistoryStore interface {
-	ListRuns(ctx context.Context, after string, count int) ([]store.Run, bool, error)
+	ListRuns(ctx context.Context, user, after string, count int) ([]store.Run, bool, error)
 	AddFeedback(ctx context.Context, f store.Feedback) error
 	RunFeedback(ctx context.Context, runID string) ([]store.Feedback, error)
 }
@@ -49,7 +50,7 @@ func (s *Server) EnableHistory(st HistoryStore) {
 			}
 			count = n
 		}
-		list, more, err := st.ListRuns(r.Context(), after, count)
+		list, more, err := st.ListRuns(r.Context(), runs.User(r.Context()), after, count)
 		if errors.Is(err, store.ErrNotFound) {
 			writeJSONError(w, http.StatusBadRequest, "after is not a run id")
 			return

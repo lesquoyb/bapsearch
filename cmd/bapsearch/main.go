@@ -54,6 +54,8 @@ func main() {
 		err = runEval(args)
 	case "search", "ask", "research":
 		err = runSearch(args, command)
+	case "health":
+		err = runHealth(args)
 	case "version":
 		fmt.Println(version)
 	case "help", "-h", "--help":
@@ -77,6 +79,7 @@ func usage() {
   bapsearch ask [-config path] [-json] "question"   search -answer: a cited answer
   bapsearch research [-config path] [-json] "question"   advanced mode: sub-questions searched, then a cited answer
   bapsearch eval engines|corpus|extract|passages|rank|results|answer [flags]   measurements on the evaluation set
+  bapsearch health [url]   exit 0 if the server answers (container health checks; default http://127.0.0.1:8080/healthz)
   bapsearch version
 
 The configuration file defaults to bapsearch.toml (or $BAPSEARCH_CONFIG).
@@ -193,9 +196,20 @@ func serve(args []string) error {
 		}
 		logger.Info("warmed_up", attrs...)
 	}()
+	proxies, err := api.ParsePrefixes(cfg.Server.TrustedProxies)
+	if err != nil {
+		return err
+	}
+	auth := api.Auth{UserHeader: cfg.Server.UserHeader, Trusted: proxies, MCPToken: cfg.Server.MCPToken}
+	if auth.UserHeader == "" {
+		logger.Warn("no_users", "hint", "every request to "+cfg.Server.Addr+" is served: keep it private (localhost, Tailscale, WireGuard) or set server.user_header behind an authenticating proxy")
+	}
+	if auth.MCPToken == "" {
+		logger.Info("mcp_local_only", "hint", "set server.mcp_token to reach /mcp from another machine")
+	}
 	httpServer := &http.Server{
 		Addr:              cfg.Server.Addr,
-		Handler:           server.Handler(),
+		Handler:           auth.Wrap(server.Handler()),
 		ReadHeaderTimeout: 10 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return baseCtx },
 	}
@@ -247,6 +261,25 @@ func runCheck(args []string) error {
 	report.Print(os.Stdout)
 	if report.Failed() {
 		return errors.New("some checks failed")
+	}
+	return nil
+}
+
+// runHealth asks a running server for /healthz: the health check of images
+// that have no curl.
+func runHealth(args []string) error {
+	url := "http://127.0.0.1:8080/healthz"
+	if len(args) > 0 {
+		url = args[0]
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Get(url)
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s: HTTP %d", url, resp.StatusCode)
 	}
 	return nil
 }

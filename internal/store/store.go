@@ -91,7 +91,7 @@ func dsn(path string, readOnly bool) string {
 // schemaVersion identifies schema.sql. Bump it whenever schema.sql changes.
 // There are no migrations: a database written by another version is refused
 // with a clear message, never silently upgraded or misread.
-const schemaVersion = 2
+const schemaVersion = 3
 
 //go:embed schema.sql
 var schema string

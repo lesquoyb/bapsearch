@@ -35,6 +35,18 @@ type ServerConfig struct {
 	Addr string `toml:"addr"`
 	// DataDir holds the SQLite database.
 	DataDir string `toml:"data_dir"`
+	// UserHeader is the header the authenticating proxy sets to the
+	// signed-in user ("Remote-User" for Authelia). Empty: no users, every
+	// request is served (keep the server private then: localhost, Tailscale,
+	// WireGuard).
+	UserHeader string `toml:"user_header"`
+	// TrustedProxies are the proxy's addresses or CIDR ranges: the user
+	// header is believed from them only, and with a user header every other
+	// request is refused.
+	TrustedProxies []string `toml:"trusted_proxies"`
+	// MCPToken authenticates MCP clients (Authorization: Bearer). Empty: MCP
+	// answers only clients on this machine.
+	MCPToken string `toml:"mcp_token"`
 }
 
 // SearchConfig is where web results come from.
@@ -188,7 +200,7 @@ func Defaults() Config {
 	temperature := 0.15
 	return Config{
 		Server: ServerConfig{
-			Addr:    ":8080",
+			Addr:    "127.0.0.1:8080",
 			DataDir: "data",
 		},
 		Search: SearchConfig{
@@ -252,6 +264,9 @@ func DefaultWeights() map[string]float64 {
 var envOverrides = map[string]func(*Config, string){
 	"BAPSEARCH_ADDR":              func(c *Config, v string) { c.Server.Addr = v },
 	"BAPSEARCH_DATA_DIR":          func(c *Config, v string) { c.Server.DataDir = v },
+	"BAPSEARCH_USER_HEADER":       func(c *Config, v string) { c.Server.UserHeader = v },
+	"BAPSEARCH_TRUSTED_PROXIES":   func(c *Config, v string) { c.Server.TrustedProxies = strings.Split(v, ",") },
+	"BAPSEARCH_MCP_TOKEN":         func(c *Config, v string) { c.Server.MCPToken = v },
 	"BAPSEARCH_SEARXNG_URL":       func(c *Config, v string) { c.Search.SearXNGURL = v },
 	"BAPSEARCH_GENERATOR_URL":     func(c *Config, v string) { c.Models.Generator.BaseURL = v },
 	"BAPSEARCH_GENERATOR_MODEL":   func(c *Config, v string) { c.Models.Generator.Model = v },
@@ -387,6 +402,9 @@ func (c Config) Validate() error {
 	}
 	if c.Answer.Deadline.Duration < 0 {
 		problems = append(problems, "answer.deadline must not be negative (\"0s\": no time bound)")
+	}
+	if c.Server.UserHeader != "" && len(c.Server.TrustedProxies) == 0 {
+		problems = append(problems, "server.user_header needs server.trusted_proxies: the addresses the proxy connects from")
 	}
 	if c.Research.Rounds < 1 {
 		problems = append(problems, "research.rounds must be at least 1")

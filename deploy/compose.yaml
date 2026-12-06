@@ -1,0 +1,113 @@
+# bapsearch behind Caddy (TLS, HTTP/2) and Authelia (sign-in), with SearXNG
+# and two llama.cpp servers (the generator and the reranker).
+#
+#   cp .env.example .env              # domains, secrets: see docs/deploy.md
+#   docker compose up -d --build
+#
+# Only Caddy publishes ports. bapsearch trusts the user header from Caddy's
+# address only, and the model servers sit on a network with no way out.
+name: bapsearch
+
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      BAPSEARCH_DOMAIN: ${BAPSEARCH_DOMAIN:?set BAPSEARCH_DOMAIN in .env}
+      AUTH_DOMAIN: ${AUTH_DOMAIN:?set AUTH_DOMAIN in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      front:
+        # bapsearch believes the user header from this address only.
+        ipv4_address: 172.30.0.10
+
+  authelia:
+    image: authelia/authelia:4.39
+    restart: unless-stopped
+    environment:
+      X_AUTHELIA_CONFIG_FILTERS: template
+      BASE_DOMAIN: ${BASE_DOMAIN:?set BASE_DOMAIN in .env}
+      BAPSEARCH_DOMAIN: ${BAPSEARCH_DOMAIN}
+      AUTH_DOMAIN: ${AUTH_DOMAIN}
+      AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET_FILE: /secrets/jwt
+      AUTHELIA_SESSION_SECRET_FILE: /secrets/session
+      AUTHELIA_STORAGE_ENCRYPTION_KEY_FILE: /secrets/storage
+    volumes:
+      - ./authelia/configuration.yml:/config/configuration.yml:ro
+      - ./authelia/users.yml:/config/users.yml
+      - ./authelia/secrets:/secrets:ro
+      - authelia-data:/data
+    networks: [front]
+
+  bapsearch:
+    build:
+      context: ..
+      args:
+        VERSION: ${BAPSEARCH_VERSION:-dev}
+    image: bapsearch:local
+    restart: unless-stopped
+    # No ports: reached through Caddy only.
+    environment:
+      BAPSEARCH_MCP_TOKEN: ${BAPSEARCH_MCP_TOKEN:-}
+    volumes:
+      - ./bapsearch.toml:/etc/bapsearch/bapsearch.toml:ro
+      - bapsearch-data:/data
+    networks: [front, search, models]
+    depends_on: [searxng, generator, reranker]
+
+  searxng:
+    image: searxng/searxng:2026.12.3-44427d4a8
+    restart: unless-stopped
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:?set SEARXNG_SECRET in .env}
+    volumes:
+      - ../contrib/searxng/settings.yml:/etc/searxng/settings.yml:ro
+    networks: [search]
+
+  # The generator writes answers, plans and queries. Any OpenAI-compatible
+  # server works; this is llama.cpp on CPU (see docs/deploy.md for GPUs).
+  generator:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    restart: unless-stopped
+    command: >
+      -m /models/${GENERATOR_MODEL:?set GENERATOR_MODEL in .env}
+      --host 0.0.0.0 --port 8080 -c ${GENERATOR_CONTEXT:-16384}
+      --jinja --chat-template-file /templates/${GENERATOR_TEMPLATE:-qwen3.5-thinking-switch.jinja}
+    volumes:
+      - ${MODELS_DIR:-./models}:/models:ro
+      - ../contrib/chat-templates:/templates:ro
+    networks: [models]
+
+  # The decision model: a reranker scores and judges the passages.
+  reranker:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    restart: unless-stopped
+    command: >
+      -m /models/${RERANKER_MODEL:?set RERANKER_MODEL in .env}
+      --host 0.0.0.0 --port 8080 --rerank
+    volumes:
+      - ${MODELS_DIR:-./models}:/models:ro
+    networks: [models]
+
+networks:
+  front:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+  # SearXNG and bapsearch need the Internet; the model servers do not.
+  search: {}
+  models:
+    internal: true
+
+volumes:
+  caddy-data:
+  caddy-config:
+  authelia-data:
+  bapsearch-data:

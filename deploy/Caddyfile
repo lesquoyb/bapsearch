@@ -1,0 +1,32 @@
+# Certificates come from Let's Encrypt (no e-mail needed; add a global
+# { email you@example.com } block to be warned before one expires).
+
+{$AUTH_DOMAIN} {
+	reverse_proxy authelia:9091
+}
+
+{$BAPSEARCH_DOMAIN} {
+	# MCP clients cannot sign in through a page: bapsearch checks their
+	# bearer token itself (server.mcp_token).
+	route /mcp* {
+		request_header -Remote-User
+		reverse_proxy bapsearch:8080
+	}
+
+	route {
+		# Never let a client set the user itself: only Authelia's answer
+		# does.
+		request_header -Remote-User
+		request_header -Remote-Groups
+		request_header -Remote-Email
+		request_header -Remote-Name
+		forward_auth authelia:9091 {
+			uri /api/authz/forward-auth
+			copy_headers Remote-User Remote-Groups Remote-Email Remote-Name
+		}
+		# Run events are Server-Sent Events: pass them on as they come.
+		reverse_proxy bapsearch:8080 {
+			flush_interval -1
+		}
+	}
+}

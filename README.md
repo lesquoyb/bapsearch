@@ -7,11 +7,11 @@ OpenAI-compatible server (llama.cpp, vLLM, Ollama…).
 
 > **Rewrite in progress.** The design is in [docs/refonte.md](docs/refonte.md)
 > and is delivered block by block, each one validated against real servers
-> before the next. Status: **blocks 0–1 done** (event journal, model
-> adapters, progressive search, page reading, extraction, passages sized to
-> the models); **block 2** (ranking) measured, **block 3** (API, MCP) and
-> **block 4** (cited answers) delivered and being measured. The new UI is
-> block 5.
+> before the next. Status: **blocks 0–4 done** (event journal, model
+> adapters, progressive search, page reading, passages sized to the models,
+> two-stage ranking, API, MCP, cited answers); **block 5** (web interface,
+> history, feedback), **block 6** (advanced mode) and **block 7** (sign-in
+> behind Caddy + Authelia, deployment) delivered.
 
 ## Requirements
 
@@ -31,11 +31,16 @@ OpenAI-compatible server (llama.cpp, vLLM, Ollama…).
 cp bapsearch.example.toml bapsearch.toml      # point it at your model server
 llama-server -m model.gguf --port 8081        # in another terminal
 go run ./cmd/bapsearch check                  # verify the model servers
-go run ./cmd/bapsearch serve                  # start the server (:8080)
+go run ./cmd/bapsearch serve                  # start the server (127.0.0.1:8080)
 ```
 
-`check` fails loudly on anything that would break answers silently: thinking
-left on, unknown context size, a "reranker" that does not rank, etc.
+Open http://127.0.0.1:8080. `check` fails loudly on anything that would
+break answers silently: thinking left on, unknown context size, a
+"reranker" that does not rank, etc.
+
+To put it on a server with sign-in (Caddy + Authelia, models and SearXNG in
+the same compose file), or to keep it private over Tailscale, see
+[docs/deploy.md](docs/deploy.md).
 
 There are no size settings (tokens, characters, messages): every size is
 derived from the context window the model server reports.
@@ -48,6 +53,7 @@ derived from the context window the model server reports.
 | `bapsearch check` | Probe the configured model servers and report. |
 | `bapsearch search "query"` | Run one search and print its events live, then its timeline. |
 | `bapsearch ask "question"` | Search, then write a cited answer, streamed (`search -answer`). |
+| `bapsearch research "question"` | Advanced mode: sub-questions searched (again with new words when unanswered), then one cited answer. |
 | `bapsearch timeline <run-id>` | Time each step of a past run from its event journal. |
 | `bapsearch eval engines` | Measure each SearXNG engine from your network on the evaluation set. |
 | `bapsearch eval corpus` | Search every question and store its top pages and full result list (`data/eval-corpus`). |
@@ -56,20 +62,26 @@ derived from the context window the model server reports.
 | `bapsearch eval rank` | Compare passage rankers (BM25 variants, rerank, judge, cascades): hit@k, MRR, time. |
 | `bapsearch eval results` | Compare which pages to read (orders of titles and snippets). |
 | `bapsearch eval answer` | Answer the corpus questions per passage mode: correct, refused, time to first token, citations. |
+| `bapsearch health [url]` | Exit 0 if a server answers (container health checks). |
 | `bapsearch version` | Print the version. |
 
 All commands take `-config path` (default: `$BAPSEARCH_CONFIG`, else
 `bapsearch.toml`). Environment overrides: `BAPSEARCH_ADDR`,
-`BAPSEARCH_DATA_DIR`, `BAPSEARCH_SEARXNG_URL`, `BAPSEARCH_GENERATOR_URL|MODEL|API_KEY`,
-`BAPSEARCH_SCORER_URL|MODEL|API_KEY`.
+`BAPSEARCH_DATA_DIR`, `BAPSEARCH_USER_HEADER`, `BAPSEARCH_TRUSTED_PROXIES`,
+`BAPSEARCH_MCP_TOKEN`, `BAPSEARCH_SEARXNG_URL`,
+`BAPSEARCH_GENERATOR_URL|MODEL|API_KEY`, `BAPSEARCH_SCORER_URL|MODEL|API_KEY`.
 
 ## HTTP API
 
 | Route | |
 |---|---|
+| `GET /` | The web interface (embedded). |
 | `GET /healthz` | Liveness. |
 | `POST /api/search` | Start a search (`{"query": "…", "language": "fr", "answer": true}`); answers `202` with the run id and its event stream. `answer` goes on to a cited answer. |
-| `/mcp` | MCP server (Streamable HTTP): tools `search` (ranked passages of the pages read, with URLs), `read_page` (a page's main content) and `find_passages` (a page's passages ranked for a question). |
+| `POST /api/research` | Start the advanced mode (`{"query": "…"}`), answered like a search. |
+| `GET /api/runs?after=<id>` | History, newest first (the signed-in user's own with users on); `after` is the last id of the previous page. |
+| `GET`, `POST /api/runs/{id}/feedback` | Feedback on a run: `{"target": "answer"\|"source"\|"passage"\|"open", "url", "index", "value": 1\|-1\|0, "note"}`. |
+| `/mcp` | MCP server (Streamable HTTP): tools `search` (ranked passages of the pages read, with URLs), `read_page` (a page's main content), `find_passages` (a page's passages ranked for a question), `answer` (a cited answer) and `deep_research` (the advanced mode, with progress). Needs `server.mcp_token` from another machine. |
 | `GET /api/runs/{id}/events` | Server-sent events of a run. Resumes after `Last-Event-ID` (or `?after=N`) without loss or duplicates; answers `204` once the run is over and fully delivered. |
 | `POST /api/runs/{id}/cancel` | Cancel a running run (`202`, or `409` if it is not running). |
 
@@ -88,6 +100,12 @@ sources given to the generator and those left out, and why), then
 first cited, `answer.done` and `coverage.checked`; or `answer.none` when
 the decision model judged no passage relevant.
 
+The advanced mode publishes `plan.subquestions`, then `subquestion.updated`
+as each one is searched and judged, `research.round` after each round and
+`research.done` (why it stopped: covered, rounds, deadline, no new query)
+before the answer's own events; each sub-search's events are journaled as
+`sub.<type>`.
+
 ## Use from Claude Code (MCP)
 
 ```sh
@@ -97,6 +115,8 @@ claude mcp add --transport http bapsearch http://localhost:8080/mcp
 `search` runs a full search (journaled like any other run: `bapsearch
 timeline <run_id>`) and returns the passages the decision model verified,
 best first, or one per page read without one; `limit` asks for more.
+`answer` and `deep_research` return the answer with its numbered sources.
+From another machine, add `--header "Authorization: Bearer <mcp_token>"`.
 
 ## Development
 
@@ -104,7 +124,14 @@ best first, or one per page read without one; `limit` asks for more.
 go test ./...          # unit and transport tests
 go test -race ./...
 go vet ./...
+make ui                # rebuild the web interface (web/ → internal/ui/dist, needs Node)
+make ui-test           # its renderer tests
 ```
+
+The web interface is Svelte 5 in `web/`; its build is committed in
+`internal/ui/dist` and embedded, so building the binary needs no Node.
+`cd web && npm run dev` serves it with hot reload against a running
+`bapsearch serve`.
 
 Integration tests run against real servers when pointed at them:
 
@@ -128,7 +155,10 @@ migrated: a database from another version is refused with a clear message.
 | `internal/rank` | Rankers: BM25 in memory, the decision model (rerank), the generator as yes/no judge. |
 | `internal/engine` | A search end to end: results, reading, passages, two-stage ranking, as events. |
 | `internal/agent` | The cited answer: passages within the generator's context, streaming, citations, coverage check. |
-| `internal/mcpserver` | MCP tools `search`, `read_page`, `find_passages`. |
+| `internal/research` | The advanced mode: plan, sub-searches, new queries, synthesis. |
+| `internal/mcpserver` | MCP tools `search`, `read_page`, `find_passages`, `answer`, `deep_research`. |
+| `internal/ui`, `web/` | The web interface: embedded build, Svelte sources. |
+| `deploy/`, `Dockerfile` | Compose stack (Caddy, Authelia, SearXNG, llama.cpp) and the image. |
 | `internal/check`, `internal/timeline`, `internal/eval` | Setup verification, run timing, evaluation set and measurements. |
 | `eval/questions.jsonl` | Fixed FR/EN question set used to measure each block. |
 | `contrib/chat-templates` | Chat templates with a working thinking switch. |

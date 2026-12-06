@@ -28,7 +28,7 @@ chat_template_kwargs = { enable_thinking = false }
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Server.Addr != ":8080" || cfg.Server.DataDir != "data" {
+	if cfg.Server.Addr != "127.0.0.1:8080" || cfg.Server.DataDir != "data" {
 		t.Fatalf("server defaults not applied: %+v", cfg.Server)
 	}
 	if cfg.Models.Generator.Temperature == nil || *cfg.Models.Generator.Temperature != 0.15 {

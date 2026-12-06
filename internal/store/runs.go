@@ -29,6 +29,9 @@ type Run struct {
 	Status    string          `json:"status"`
 	CreatedAt time.Time       `json:"created_at"`
 	UpdatedAt time.Time       `json:"updated_at"`
+	// User started the run (the authenticating proxy's user; empty
+	// without users).
+	User string `json:"user,omitempty"`
 }
 
 // CreateRun inserts a run and waits for the commit, so its events can follow.
@@ -39,8 +42,8 @@ func (s *Store) CreateRun(ctx context.Context, run Run) error {
 	}
 	return s.Write(ctx, func(tx *sql.Tx) error {
 		_, err := tx.Exec(
-			`INSERT INTO runs (id, kind, input, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
-			run.ID, run.Kind, string(input), run.Status, unixMillis(run.CreatedAt), unixMillis(run.UpdatedAt),
+			`INSERT INTO runs (id, kind, input, status, created_at, updated_at, user) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			run.ID, run.Kind, string(input), run.Status, unixMillis(run.CreatedAt), unixMillis(run.UpdatedAt), run.User,
 		)
 		return err
 	})
@@ -89,8 +92,8 @@ func (s *Store) GetRun(ctx context.Context, id string) (Run, error) {
 	var input string
 	var created, updated int64
 	err := s.read.QueryRowContext(ctx,
-		`SELECT id, kind, input, status, created_at, updated_at FROM runs WHERE id = ?`, id,
-	).Scan(&run.ID, &run.Kind, &input, &run.Status, &created, &updated)
+		`SELECT id, kind, input, status, created_at, updated_at, user FROM runs WHERE id = ?`, id,
+	).Scan(&run.ID, &run.Kind, &input, &run.Status, &created, &updated, &run.User)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Run{}, ErrNotFound
 	}
