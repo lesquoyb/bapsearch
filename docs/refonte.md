@@ -1015,6 +1015,12 @@ Corrigé ensuite :
   requête anglaise a trouvé la page par chance) : la réécriture demande
   maintenant d'abord la réponse (`known`), puis la question. Ce dernier
   réglage n'est pas encore mesuré en direct.
+- Relancé une 3e fois : le 2B **n'a pas marqué** la dépendance (`after` vide,
+  deux sous-questions en parallèle) → réponse fausse (« un Italien »), et la
+  couverture a dit « yes ». À trancher : un planificateur plus fort (Claude,
+  Gemini), un exemple de chaîne dans le prompt du plan, ou résoudre toute
+  sous-question qui reprend un terme d'une autre ; mesurer sur les questions
+  multi-sauts du jeu d'éval.
 
 Le mode simple a aussi été validé en direct dans l'UI (bloc 5) : « hauteur de
 la tour Eiffel » → réponse citée en 21,9 s (premier mot à 10,0 s), couverture
