@@ -738,3 +738,85 @@ avant la première page lue**, et la comparaison flatte les ordres proches de
 l'ordre des moteurs (les pages que le corpus n'a pas téléchargées comptent
 comme sans réponse : 11 pour cet ordre, 34 pour la fusion pondérée). Pas de
 modèle sur le chemin des résultats : la fusion pondérée, gratuite, reste.
+
+*Le juge* (le générateur répond oui/non) : mesure en cours, résultats
+ci-dessous dès qu'ils sont là.
+
+### Bloc 3 — API et MCP : livré, validation réelle en cours
+
+Livré (testé, `-race`) :
+
+- **`POST /api/search`** démarre un run et répond aussitôt (202, id du run) ;
+  tout le reste arrive en événements sur `GET /api/runs/{id}/events` (SSE,
+  reprise par `Last-Event-ID`, bloc 0). `{"answer": true}` enchaîne sur la
+  réponse citée (bloc 4).
+- **MCP** (`/mcp`, Streamable HTTP, SDK Go officiel v0.8.0) — `claude mcp add
+  --transport http bapsearch http://localhost:8080/mcp` :
+  - `search` : passe par le même run que l'UI (journalisé, tracé, annulé si
+    le client abandonne) ; rend les résultats lus, les passages classés avec
+    leur URL et le classeur qui les a placés, les pages en échec et pourquoi,
+    combien de passages restent et combien n'ont pas été affinés ;
+  - `read_page` : texte principal d'une URL (titres, listes, tableaux) ;
+  - `find_passages` : passages d'une page classés pour une question, avec
+    les deux mêmes étages qu'une recherche.
+  - Par défaut, `search` rend les passages affinés (sinon un par page lue) et
+    `find_passages` les passages affinés (sinon tous) ; `limit` change ça.
+- **Test d'intégration** contre un vrai `serve` :
+  `BAPSEARCH_TEST_MCP_URL=http://127.0.0.1:8080/mcp go test ./internal/mcpserver -run Real`.
+
+Pas encore : jeton bearer pour les clients MCP (bloc 7, avec
+l'authentification).
+
+### Bloc 4 — réponse citée : en cours
+
+Livré (testé contre un faux générateur) :
+
+- **`internal/agent`** : choisit les passages que lit le générateur, écrit
+  la réponse en streaming, relie chaque `[n]` à son passage, vérifie ensuite
+  que la question a eu sa réponse.
+- **Budget, sans taille configurée** : place pour les passages = contexte
+  réel du générateur − consignes et question (comptées exactement) − une
+  **réserve pour la réponse égale à la part d'une page** (contexte ÷
+  `read.sources`, la même que celle d'une page au niveau 0). Les passages
+  entrent du meilleur au moins bon tant qu'ils tiennent ; le prompt assemblé
+  est recompté exactement et rien ne dépasse. La réponse peut ensuite
+  utiliser tout ce que le prompt laisse (`max_tokens` = contexte − prompt).
+  L'événement **`budget`** dit quelles sources ont été données (numéro, URL,
+  classeur, score, décision, tokens) et combien ont été écartées et pourquoi
+  : jugées non pertinentes, pas encore jugées, plus de place.
+- **Quels passages** (`answer.passages`) :
+  - `relevant` (défaut) : seulement ceux que le modèle de décision a jugés
+    pertinents. S'il en a jugé mais aucun pertinent, **pas de réponse**
+    (`answer.none`, avec le passage le plus proche) : on le dit au lieu de
+    générer une mauvaise réponse (§ 8) ;
+  - `unrejected` : tous sauf ceux qu'il a jugés non pertinents ;
+  - `all` : tous, dans l'ordre du classement.
+  - Sans modèle de décision (niveau 0), tous les passages sont candidats et
+    `budget` le dit (`mode_reason`).
+  - Décision : le reranker dit oui quand son logit est ≥ 0 (probabilité ≥
+    0,5 : llama.cpp renvoie le logit brut), le juge quand P(oui) ≥ 0,5. Le
+    classement publie cette décision avec chaque score (`relevant`), utile aux
+    traces du futur modèle maison.
+- **Streaming** : `answer.delta` à chaque morceau, `answer.citation` dès
+  qu'un numéro est cité pour la première fois (un groupe `[1, 2` encore
+  ouvert attend son crochet ; `[2-4]` cite 2, 3 et 4 ; un numéro qui ne
+  désigne aucune source est marqué invalide), `answer.done` avec le texte,
+  les citations valides et invalides, le temps au premier token et l'usage.
+- **Vérification de couverture** (`answer.coverage = "generator"`) : après
+  la réponse, le générateur rend un JSON contraint `{answered: yes | partly |
+  no, missing}` sur la question et la réponse seules (pas les passages : un
+  prompt court) → `coverage.checked`. S'il échoue, la réponse reste
+  (`coverage.failed`). Pas de reranker pour ça : il mesure la proximité de
+  sujet, pas si la question a eu sa réponse.
+- **`bapsearch ask "question"`** (= `search -answer`) affiche la réponse en
+  direct, le budget et les citations ; `POST /api/search {"answer": true}`.
+- **`eval answer`** : rejoue le corpus hors ligne — passages classés comme
+  dans une recherche (BM25, puis les scores en cache du modèle de décision
+  sur la tête, comme le permettrait `rank.deadline`), une réponse par mode,
+  temps au premier token, taille du prompt, réponse juste / absente / fausse,
+  citations valides et qui portent le fait, accord de la vérification de
+  couverture avec la vérification par mots-clés. Réponses en cache.
+
+Pas encore fait : la **reformulation** (§ 6) — à mesurer avant de la mettre
+sur le chemin (sur CPU, elle occupe le générateur pendant que le reranker
+travaille), et l'outil MCP `answer` (bloc 6).

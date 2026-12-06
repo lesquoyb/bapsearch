@@ -9,8 +9,9 @@ OpenAI-compatible server (llama.cpp, vLLM, Ollama…).
 > and is delivered block by block, each one validated against real servers
 > before the next. Status: **blocks 0–1 done** (event journal, model
 > adapters, progressive search, page reading, extraction, passages sized to
-> the models), **block 2 (ranking) in progress**. Answers arrive with
-> block 4.
+> the models); **block 2** (ranking) measured, **block 3** (API, MCP) and
+> **block 4** (cited answers) delivered and being measured. The new UI is
+> block 5.
 
 ## Requirements
 
@@ -46,6 +47,7 @@ derived from the context window the model server reports.
 | `bapsearch serve` | Run the HTTP server (default command). |
 | `bapsearch check` | Probe the configured model servers and report. |
 | `bapsearch search "query"` | Run one search and print its events live, then its timeline. |
+| `bapsearch ask "question"` | Search, then write a cited answer, streamed (`search -answer`). |
 | `bapsearch timeline <run-id>` | Time each step of a past run from its event journal. |
 | `bapsearch eval engines` | Measure each SearXNG engine from your network on the evaluation set. |
 | `bapsearch eval corpus` | Search every question and store its top pages and full result list (`data/eval-corpus`). |
@@ -53,6 +55,7 @@ derived from the context window the model server reports.
 | `bapsearch eval passages` | Split the corpus for the scorer and score every passage: size errors, answer rank. |
 | `bapsearch eval rank` | Compare passage rankers (BM25 variants, rerank, judge, cascades): hit@k, MRR, time. |
 | `bapsearch eval results` | Compare which pages to read (orders of titles and snippets). |
+| `bapsearch eval answer` | Answer the corpus questions per passage mode: correct, refused, time to first token, citations. |
 | `bapsearch version` | Print the version. |
 
 All commands take `-config path` (default: `$BAPSEARCH_CONFIG`, else
@@ -65,7 +68,7 @@ All commands take `-config path` (default: `$BAPSEARCH_CONFIG`, else
 | Route | |
 |---|---|
 | `GET /healthz` | Liveness. |
-| `POST /api/search` | Start a search (`{"query": "…", "language": "fr"}`); answers `202` with the run id and its event stream. |
+| `POST /api/search` | Start a search (`{"query": "…", "language": "fr", "answer": true}`); answers `202` with the run id and its event stream. `answer` goes on to a cited answer. |
 | `/mcp` | MCP server (Streamable HTTP): tools `search` (ranked passages of the pages read, with URLs), `read_page` (a page's main content) and `find_passages` (a page's passages ranked for a question). |
 | `GET /api/runs/{id}/events` | Server-sent events of a run. Resumes after `Last-Event-ID` (or `?after=N`) without loss or duplicates; answers `204` once the run is over and fully delivered. |
 | `POST /api/runs/{id}/cancel` | Cancel a running run (`202`, or `409` if it is not running). |
@@ -79,7 +82,11 @@ engine answered) and `results.done`; per page `page.fetched` or
 `page.failed`, `page.extracted` or `page.unreadable`, `passages.ready`;
 `pages.done`; then the passage ranking: `passages.ranked` (BM25, after each
 page), `passages.scored` (the decision model's scores, head first) and a
-final `passages.ranked`.
+final `passages.ranked`. Asked to answer, it goes on with `budget` (the
+sources given to the generator and those left out, and why), then
+`answer.delta` as the answer streams, `answer.citation` as each source is
+first cited, `answer.done` and `coverage.checked`; or `answer.none` when
+the decision model judged no passage relevant.
 
 ## Use from Claude Code (MCP)
 
@@ -120,6 +127,8 @@ migrated: a database from another version is refused with a clear message.
 | `internal/search`, `internal/fetch`, `internal/extract`, `internal/passages` | Progressive SearXNG search, page fetching, content extraction, passages sized to the models. |
 | `internal/rank` | Rankers: BM25 in memory, the decision model (rerank), the generator as yes/no judge. |
 | `internal/engine` | A search end to end: results, reading, passages, two-stage ranking, as events. |
+| `internal/agent` | The cited answer: passages within the generator's context, streaming, citations, coverage check. |
+| `internal/mcpserver` | MCP tools `search`, `read_page`, `find_passages`. |
 | `internal/check`, `internal/timeline`, `internal/eval` | Setup verification, run timing, evaluation set and measurements. |
 | `eval/questions.jsonl` | Fixed FR/EN question set used to measure each block. |
 | `contrib/chat-templates` | Chat templates with a working thinking switch. |
