@@ -1,6 +1,7 @@
 // Package mcpserver exposes bapsearch to MCP clients (Claude Code, other
 // agents) over Streamable HTTP: search the web and get ranked passages,
-// read a page, find the passages of a page that answer a question.
+// read a page, find the passages of a page that answer a question, get a
+// cited answer, or research a question in depth.
 //
 // A search goes through the same run as the UI's, so it is journaled and
 // traced like any other (docs/refonte.md § 10).
@@ -17,10 +18,12 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/lesquoyb/bapsearch/internal/agent"
 	"github.com/lesquoyb/bapsearch/internal/engine"
 	"github.com/lesquoyb/bapsearch/internal/events"
 	"github.com/lesquoyb/bapsearch/internal/fetch"
 	"github.com/lesquoyb/bapsearch/internal/passages"
+	"github.com/lesquoyb/bapsearch/internal/research"
 	"github.com/lesquoyb/bapsearch/internal/search"
 )
 
@@ -30,7 +33,9 @@ type Deps struct {
 	Fetcher *fetch.Fetcher
 	// Start starts a search run and returns its id; Bus delivers its events.
 	Start func(ctx context.Context, in engine.SearchInput) (string, error)
-	Bus   *events.Bus
+	// Research starts an advanced-mode run (nil: no deep_research tool).
+	Research func(ctx context.Context, in research.Input) (string, error)
+	Bus      *events.Bus
 	// Cancel cancels a run (when the client gives up).
 	Cancel func(runID string) bool
 	// Sources is how many pages a search reads (read.sources): the default
@@ -56,6 +61,19 @@ func New(d Deps, version string) *mcp.Server {
 		Name:        "find_passages",
 		Description: "Fetch a web page and return its passages ranked by how well they answer the query.",
 	}, t.findPassages)
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "answer",
+		Description: "Search the web and answer the question from the pages read, citing them as [n] (the sources are listed). " +
+			"Says so when no page answers. Slower than search: a local model writes the answer.",
+	}, t.answer)
+	if d.Research != nil {
+		mcp.AddTool(server, &mcp.Tool{
+			Name: "deep_research",
+			Description: "Research a question in depth: it is broken into sub-questions, each is searched (again with new words " +
+				"when the pages found do not answer it), then one answer citing the sources is written. Takes minutes; " +
+				"use it for questions with several parts, or when answer says the pages do not answer.",
+		}, t.deepResearch)
+	}
 	return server
 }
 
@@ -113,61 +131,39 @@ func (t tools) search(ctx context.Context, _ *mcp.CallToolRequest, in SearchInpu
 		return nil, SearchOutput{}, err
 	}
 	out := SearchOutput{RunID: runID}
-	cursor, err := t.d.Bus.Subscribe(ctx, runID, 0)
-	if err != nil {
-		return nil, out, err
-	}
 	byKey := map[string]passages.Passage{}
 	var results []search.Result
 	var final *engine.PassagesRanked
-	var runErr string
-	for {
-		batch, err := cursor.Next(ctx)
-		for _, event := range batch {
-			switch event.Type {
-			case engine.EventResultsDone:
-				var p engine.ResultsDone
-				if json.Unmarshal(event.Data, &p) == nil {
-					results = p.Results
+	err = t.follow(ctx, nil, runID, func(event events.Event) {
+		switch event.Type {
+		case engine.EventResultsDone:
+			var p engine.ResultsDone
+			if json.Unmarshal(event.Data, &p) == nil {
+				results = p.Results
+			}
+		case engine.EventPageFetched:
+			out.PagesRead++
+		case engine.EventPageFailed:
+			var p engine.PageFailed
+			if json.Unmarshal(event.Data, &p) == nil {
+				out.PagesFailed = append(out.PagesFailed, p.URL+": "+p.Error)
+			}
+		case engine.EventPassagesReady:
+			var p engine.PassagesReady
+			if json.Unmarshal(event.Data, &p) == nil {
+				for _, passage := range p.Passages {
+					byKey[key(p.URL, passage.Index)] = passage
 				}
-			case engine.EventPageFetched:
-				out.PagesRead++
-			case engine.EventPageFailed:
-				var p engine.PageFailed
-				if json.Unmarshal(event.Data, &p) == nil {
-					out.PagesFailed = append(out.PagesFailed, p.URL+": "+p.Error)
-				}
-			case engine.EventPassagesReady:
-				var p engine.PassagesReady
-				if json.Unmarshal(event.Data, &p) == nil {
-					for _, passage := range p.Passages {
-						byKey[key(p.URL, passage.Index)] = passage
-					}
-				}
-			case engine.EventPassagesRanked:
-				var p engine.PassagesRanked
-				if json.Unmarshal(event.Data, &p) == nil && p.Final {
-					final = &p
-				}
-			case events.RunFailed, events.RunCancelled:
-				var p struct {
-					Error string `json:"error"`
-				}
-				json.Unmarshal(event.Data, &p)
-				runErr = event.Type + ": " + p.Error
+			}
+		case engine.EventPassagesRanked:
+			var p engine.PassagesRanked
+			if json.Unmarshal(event.Data, &p) == nil && p.Final {
+				final = &p
 			}
 		}
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			// The client gave up: so does the search.
-			t.d.Cancel(runID)
-			return nil, out, err
-		}
-	}
-	if runErr != "" {
-		return nil, out, errors.New(runErr)
+	})
+	if err != nil {
+		return nil, out, err
 	}
 	for i, r := range results {
 		if i == t.d.Sources {
@@ -262,4 +258,199 @@ func (t tools) findPassages(ctx context.Context, _ *mcp.CallToolRequest, in Find
 		out.Passages = append(out.Passages, Passage{URL: doc.URL, Title: p.Title, Section: p.Section, Text: p.Body, Score: p.Score, RankedBy: p.By})
 	}
 	return nil, out, nil
+}
+
+// follow reads a run's events until it ends, passing each to onEvent and,
+// when the client asked for progress, telling it what the run is doing. It
+// cancels the run if the client gives up, and returns the run's failure.
+func (t tools) follow(ctx context.Context, req *mcp.CallToolRequest, runID string, onEvent func(events.Event)) error {
+	cursor, err := t.d.Bus.Subscribe(ctx, runID, 0)
+	if err != nil {
+		return err
+	}
+	var token any
+	if req != nil && req.Params != nil {
+		token = req.Params.GetProgressToken()
+	}
+	progress := 0.0
+	var runErr string
+	for {
+		batch, err := cursor.Next(ctx)
+		for _, event := range batch {
+			onEvent(event)
+			switch event.Type {
+			case events.RunFailed, events.RunCancelled:
+				var p struct {
+					Error string `json:"error"`
+				}
+				json.Unmarshal(event.Data, &p)
+				runErr = event.Type + ": " + p.Error
+			}
+			if token != nil {
+				if message := progressMessage(event); message != "" {
+					progress++
+					req.Session.NotifyProgress(ctx, &mcp.ProgressNotificationParams{ProgressToken: token, Message: message, Progress: progress})
+				}
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			// The client gave up: so does the run.
+			t.d.Cancel(runID)
+			return err
+		}
+	}
+	if runErr != "" {
+		return errors.New(runErr)
+	}
+	return nil
+}
+
+// progressMessage says in a few words what an event means for the client
+// waiting on the run ("" for events not worth a notification).
+func progressMessage(event events.Event) string {
+	switch event.Type {
+	case engine.EventResultsDone:
+		return "search results in, reading the top pages"
+	case engine.EventPagesDone:
+		return "pages read, ranking passages"
+	case agent.EventBudget:
+		return "the model is reading the sources"
+	case agent.EventAnswerDone:
+		return "answer written"
+	case research.EventPlan:
+		var p research.Plan
+		json.Unmarshal(event.Data, &p)
+		return fmt.Sprintf("%d sub-question(s) to search", len(p.Subquestions))
+	case research.EventSubquestion:
+		var p research.Subquestion
+		json.Unmarshal(event.Data, &p)
+		if p.State == research.StatePending {
+			return ""
+		}
+		return fmt.Sprintf("sub-question %d %s: %s", p.ID, p.State, p.Question)
+	case research.EventDone:
+		return "searching done, writing the answer"
+	}
+	return ""
+}
+
+type AnswerInput struct {
+	Query    string `json:"query" jsonschema:"the question"`
+	Language string `json:"language,omitempty" jsonschema:"search language such as fr or en-US (default: the server's)"`
+}
+
+// Source is a passage the answer could cite as [N].
+type Source struct {
+	N       int      `json:"n"`
+	URL     string   `json:"url"`
+	Title   string   `json:"title"`
+	Section []string `json:"section,omitempty"`
+	Cited   bool     `json:"cited"`
+}
+
+type Subquestion struct {
+	Question string   `json:"question"`
+	State    string   `json:"state"`
+	Queries  []string `json:"queries"`
+}
+
+type AnswerOutput struct {
+	RunID string `json:"run_id"`
+	// Answer cites Sources as [n]; empty when NoAnswer says why there is
+	// none.
+	Answer   string   `json:"answer,omitempty"`
+	Sources  []Source `json:"sources,omitempty"`
+	NoAnswer string   `json:"no_answer,omitempty"`
+	// Coverage is the check of the answer: "yes", "partly" or "no" (empty:
+	// not checked), and what is Missing.
+	Coverage string `json:"coverage,omitempty"`
+	Missing  string `json:"missing,omitempty"`
+	// Sub-questions and why the search stopped (deep_research).
+	Subquestions []Subquestion `json:"subquestions,omitempty"`
+	Stopped      string        `json:"stopped,omitempty"`
+}
+
+func (t tools) answer(ctx context.Context, req *mcp.CallToolRequest, in AnswerInput) (*mcp.CallToolResult, AnswerOutput, error) {
+	runID, err := t.d.Start(ctx, engine.SearchInput{Query: in.Query, Language: in.Language, Answer: true})
+	if err != nil {
+		return nil, AnswerOutput{}, err
+	}
+	out, err := t.collectAnswer(ctx, req, runID)
+	return nil, out, err
+}
+
+func (t tools) deepResearch(ctx context.Context, req *mcp.CallToolRequest, in AnswerInput) (*mcp.CallToolResult, AnswerOutput, error) {
+	runID, err := t.d.Research(ctx, research.Input{Query: in.Query, Language: in.Language})
+	if err != nil {
+		return nil, AnswerOutput{}, err
+	}
+	out, err := t.collectAnswer(ctx, req, runID)
+	return nil, out, err
+}
+
+// collectAnswer follows a run to its end and gathers its answer.
+func (t tools) collectAnswer(ctx context.Context, req *mcp.CallToolRequest, runID string) (AnswerOutput, error) {
+	out := AnswerOutput{RunID: runID}
+	var subs []research.Subquestion
+	var cited []int
+	err := t.follow(ctx, req, runID, func(event events.Event) {
+		switch event.Type {
+		case agent.EventBudget:
+			var p agent.Budget
+			if json.Unmarshal(event.Data, &p) == nil {
+				out.Sources = out.Sources[:0]
+				for _, s := range p.Sources {
+					out.Sources = append(out.Sources, Source{N: s.N, URL: s.URL, Title: s.Title, Section: s.Section})
+				}
+			}
+		case agent.EventAnswerDone:
+			var p agent.AnswerDone
+			if json.Unmarshal(event.Data, &p) == nil {
+				out.Answer, cited = p.Text, p.Cited
+			}
+		case agent.EventAnswerNone:
+			var p agent.AnswerNone
+			if json.Unmarshal(event.Data, &p) == nil {
+				out.NoAnswer = p.Reason
+			}
+		case agent.EventCoverageChecked:
+			var p agent.CoverageChecked
+			if json.Unmarshal(event.Data, &p) == nil {
+				out.Coverage, out.Missing = p.Answered, p.Missing
+			}
+		case research.EventPlan:
+			var p research.Plan
+			if json.Unmarshal(event.Data, &p) == nil {
+				subs = p.Subquestions
+			}
+		case research.EventSubquestion:
+			var p research.Subquestion
+			if json.Unmarshal(event.Data, &p) == nil {
+				for i := range subs {
+					if subs[i].ID == p.ID {
+						subs[i] = p
+					}
+				}
+			}
+		case research.EventDone:
+			var p research.Done
+			if json.Unmarshal(event.Data, &p) == nil {
+				out.Stopped = p.Stopped
+			}
+		}
+	})
+	for _, n := range cited {
+		for i := range out.Sources {
+			if out.Sources[i].N == n {
+				out.Sources[i].Cited = true
+			}
+		}
+	}
+	for _, s := range subs {
+		out.Subquestions = append(out.Subquestions, Subquestion{Question: s.Question, State: s.State, Queries: s.Queries})
+	}
+	return out, err
 }

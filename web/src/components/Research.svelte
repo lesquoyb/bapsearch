@@ -2,6 +2,13 @@
   // The advanced mode's plan, live: each sub-question with its state.
   let { run } = $props();
 
+  const stoppedLabel = {
+    covered: 'recherche terminée',
+    rounds: 'arrêt : nombre de tours atteint',
+    deadline: 'arrêt : temps de recherche écoulé',
+    'no new query': 'arrêt : aucune nouvelle requête à essayer',
+  };
+
   const stateLabel = {
     pending: 'en attente',
     searching: 'recherche…',
@@ -32,8 +39,10 @@
     {#if run.rounds.length}
       <p class="muted small">{run.rounds.length} tour{run.rounds.length > 1 ? 's' : ''} de recherche</p>
     {/if}
-    {#if run.researchDone?.stopped}
-      <p class="muted small">arrêt : {run.researchDone.stopped}</p>
+    {#if run.researchDone}
+      <p class="muted small">
+        {stoppedLabel[run.researchDone.stopped] || run.researchDone.stopped} · {run.researchDone.passages} passages pour la synthèse
+      </p>
     {/if}
   </section>
 {:else if run.running}

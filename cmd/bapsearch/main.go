@@ -52,10 +52,8 @@ func main() {
 		err = runTimeline(args)
 	case "eval":
 		err = runEval(args)
-	case "search":
-		err = runSearch(args, false)
-	case "ask":
-		err = runSearch(args, true)
+	case "search", "ask", "research":
+		err = runSearch(args, command)
 	case "version":
 		fmt.Println(version)
 	case "help", "-h", "--help":
@@ -77,6 +75,7 @@ func usage() {
   bapsearch timeline [-config path] <run-id>   latency of each step of a run
   bapsearch search [-config path] [-json] [-answer] "query"   run one search, print its events and timeline
   bapsearch ask [-config path] [-json] "question"   search -answer: a cited answer
+  bapsearch research [-config path] [-json] "question"   advanced mode: sub-questions searched, then a cited answer
   bapsearch eval engines|corpus|extract|passages|rank|results|answer [flags]   measurements on the evaluation set
   bapsearch version
 
@@ -150,19 +149,22 @@ func serve(args []string) error {
 	bus := events.NewBus(st, logger)
 	manager := runs.NewManager(bus, st, logger)
 	server := api.New(bus, manager, logger)
-	searchEngine, fetcher, answerer, err := buildEngine(cfg)
+	a, err := buildApp(cfg)
 	if err != nil {
 		return err
 	}
-	start := searchStarter(manager, searchEngine, fetcher, answerer, cfg.Search.Language)
+	searchEngine, answerer := a.engine, a.answerer
+	start := a.searchStarter(manager)
+	startResearch := a.researchStarter(manager)
 	server.EnableSearch(start)
+	server.EnableResearch(startResearch)
 	server.EnableHistory(st)
 	// The web interface, embedded: everything not routed above.
 	server.Mux().Handle("/", ui.Handler())
 	// MCP clients (Claude Code: claude mcp add --transport http bapsearch
 	// http://host:port/mcp) get the same searches, journaled like the UI's.
 	server.Mux().Handle("/mcp", mcpserver.Handler(mcpserver.New(mcpserver.Deps{
-		Engine: searchEngine, Fetcher: fetcher, Start: start, Bus: bus, Cancel: manager.Cancel, Sources: cfg.Read.Sources,
+		Engine: searchEngine, Fetcher: a.fetcher, Start: start, Research: startResearch, Bus: bus, Cancel: manager.Cancel, Sources: cfg.Read.Sources,
 	}, version)))
 
 	// Cancelling baseCtx ends every request context, which closes open SSE

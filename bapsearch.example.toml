@@ -56,6 +56,14 @@ passages = "relevant"   # judged relevant by the decision model; or "unrejected"
 coverage = "generator"  # after answering, check the question was answered; or "off"
 deadline = "10s"        # time the generator may spend reading the prompt (measured speed); "0s": the context alone
 
+# Advanced mode: the question is broken into sub-questions, each is searched,
+# those the pages do not answer are searched again with new queries, then one
+# cited answer is written from the best passages of each.
+[research]
+rounds = 3          # search rounds at most
+deadline = "3m"     # time for planning and searching (the answer then has answer.deadline)
+parallel = 0        # sub-questions searched at once; 0: as many as the decision model scores at once
+
 # The model that writes (answers, reformulations). Required.
 # base_url is the OpenAI API base, version path included.
 [models.generator]

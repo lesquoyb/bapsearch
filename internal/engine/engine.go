@@ -90,6 +90,10 @@ func New(provider search.Provider, fetcher *fetch.Fetcher, extractor extract.Ext
 type SearchInput struct {
 	Query    string `json:"query"`
 	Language string `json:"language,omitempty"`
+	// Need is what the passages must answer, when it differs from the
+	// words searched for (the advanced mode searches keywords for a
+	// sub-question). Empty: the query.
+	Need string `json:"need,omitempty"`
 	// Answer asks for a cited answer once the passages are ranked (the
 	// agent's part of the run; the engine itself ignores it).
 	Answer bool `json:"answer,omitempty"`
@@ -174,8 +178,12 @@ func (e *Engine) Search(ctx context.Context, run Emitter, in SearchInput, sessio
 	if sources <= 0 {
 		return Found{}, fmt.Errorf("engine: sources must be positive, got %d", sources)
 	}
-	budget := e.startBudget(ctx, in.Query)
-	ranking := newRanker(ctx, e.rankConfig(), in.Query, run)
+	need := in.Query
+	if strings.TrimSpace(in.Need) != "" {
+		need = in.Need
+	}
+	budget := e.startBudget(ctx, need)
+	ranking := newRanker(ctx, e.rankConfig(), need, run)
 	defer ranking.cancel()
 	r := &reader{engine: e, run: run, session: session, language: fetchLanguage(in.Language), budget: budget,
 		ranking: ranking, started: map[string]bool{}}
@@ -393,4 +401,13 @@ func (e *Engine) rankConfig() Config {
 		cfg.RefineParallel = int(e.refineParallel.Load())
 	}
 	return cfg
+}
+
+// RefineParallel is how many passages the refining model scores at once, as
+// configured or measured by Warm (0: unknown yet, or no refining model).
+func (e *Engine) RefineParallel() int {
+	if e.cfg.Refine == nil {
+		return 0
+	}
+	return e.rankConfig().RefineParallel
 }

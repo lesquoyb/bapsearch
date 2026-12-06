@@ -24,7 +24,9 @@ type Config struct {
 	Read   ReadConfig   `toml:"read"`
 	Rank   RankConfig   `toml:"rank"`
 	Answer AnswerConfig `toml:"answer"`
-	Models ModelsConfig `toml:"models"`
+	// Research is the advanced mode.
+	Research ResearchConfig `toml:"research"`
+	Models   ModelsConfig   `toml:"models"`
 }
 
 // ServerConfig covers the HTTP server and local storage.
@@ -83,6 +85,21 @@ type RankConfig struct {
 	// Instruction is given to the decision model with the question (empty:
 	// the question alone).
 	Instruction string `toml:"instruction"`
+}
+
+// ResearchConfig bounds the advanced mode (docs/refonte.md § 8): sub-questions
+// searched, those not answered searched again with new queries, then a
+// cited synthesis.
+type ResearchConfig struct {
+	// Rounds is the most search rounds (the first searches every
+	// sub-question; the next ones, those still unanswered).
+	Rounds int `toml:"rounds"`
+	// Deadline bounds planning and searching; the synthesis then has its
+	// own answer.deadline.
+	Deadline Duration `toml:"deadline"`
+	// Parallel is how many sub-questions are searched at once; 0: as many
+	// as the refining model scores at once (measured at start-up).
+	Parallel int `toml:"parallel"`
 }
 
 // AnswerConfig covers the cited answer (docs/refonte.md § 7–8).
@@ -194,6 +211,10 @@ func Defaults() Config {
 			Passages: "relevant",
 			Coverage: "generator",
 			Deadline: Duration{10 * time.Second},
+		},
+		Research: ResearchConfig{
+			Rounds:   3,
+			Deadline: Duration{3 * time.Minute},
 		},
 		Models: ModelsConfig{
 			Generator: Endpoint{
@@ -366,6 +387,15 @@ func (c Config) Validate() error {
 	}
 	if c.Answer.Deadline.Duration < 0 {
 		problems = append(problems, "answer.deadline must not be negative (\"0s\": no time bound)")
+	}
+	if c.Research.Rounds < 1 {
+		problems = append(problems, "research.rounds must be at least 1")
+	}
+	if c.Research.Deadline.Duration <= 0 {
+		problems = append(problems, "research.deadline must be positive")
+	}
+	if c.Research.Parallel < 0 {
+		problems = append(problems, "research.parallel must not be negative (0: measured)")
 	}
 	for name, endpoint := range map[string]Endpoint{"generator": c.Models.Generator, "scorer": c.Models.Scorer} {
 		if !endpoint.Enabled() {

@@ -23,18 +23,28 @@ import (
 	"github.com/lesquoyb/bapsearch/internal/llm/openai"
 	"github.com/lesquoyb/bapsearch/internal/passages"
 	"github.com/lesquoyb/bapsearch/internal/rank"
+	"github.com/lesquoyb/bapsearch/internal/research"
 	"github.com/lesquoyb/bapsearch/internal/runs"
 	"github.com/lesquoyb/bapsearch/internal/search"
 	"github.com/lesquoyb/bapsearch/internal/store"
 	"github.com/lesquoyb/bapsearch/internal/timeline"
 )
 
-// buildEngine assembles the search engine and the agent that answers from
-// it.
-func buildEngine(cfg config.Config) (*engine.Engine, *fetch.Fetcher, *agent.Agent, error) {
+// app is what searches, answers and researches run on.
+type app struct {
+	engine     *engine.Engine
+	fetcher    *fetch.Fetcher
+	answerer   *agent.Agent
+	researcher *research.Researcher
+	language   string
+}
+
+// buildApp assembles the search engine, the agent that answers from it and
+// the advanced mode.
+func buildApp(cfg config.Config) (*app, error) {
 	extractor, err := extract.ByName(cfg.Read.Extractor)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, err
 	}
 	generator := openai.NewGenerator(cfg.Models.Generator, nil)
 	var scorer llm.Scorer
@@ -48,7 +58,7 @@ func buildEngine(cfg config.Config) (*engine.Engine, *fetch.Fetcher, *agent.Agen
 	}
 	cheap, err := rank.Cheap(cfg.Rank.Cheap)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("rank.cheap: %w", err)
+		return nil, fmt.Errorf("rank.cheap: %w", err)
 	}
 	var refine rank.Ranker
 	switch cfg.Rank.RefineModel(cfg.Models.Scorer) {
@@ -76,39 +86,52 @@ func buildEngine(cfg config.Config) (*engine.Engine, *fetch.Fetcher, *agent.Agen
 		Coverage: cfg.Answer.Coverage,
 		Deadline: cfg.Answer.Deadline.Duration,
 	})
-	return e, fetcher, answerer, nil
+	researcher := research.New(generator, e, answerer, fetcher.NewSession, e.RefineParallel, research.Config{
+		Rounds:   cfg.Research.Rounds,
+		Deadline: cfg.Research.Deadline.Duration,
+		Parallel: cfg.Research.Parallel,
+	})
+	return &app{engine: e, fetcher: fetcher, answerer: answerer, researcher: researcher, language: cfg.Search.Language}, nil
 }
 
 // searchStarter starts search runs. Each run gets its own page cache until
 // conversations exist (block 4): then the cache belongs to the conversation.
 // A search asked to answer (in.Answer) goes on to the agent once its
 // passages are ranked.
-func searchStarter(manager *runs.Manager, e *engine.Engine, fetcher *fetch.Fetcher, answerer *agent.Agent, language string) func(context.Context, engine.SearchInput) (string, error) {
+func (a *app) searchStarter(manager *runs.Manager) func(context.Context, engine.SearchInput) (string, error) {
 	return func(ctx context.Context, in engine.SearchInput) (string, error) {
 		if in.Language == "" {
-			in.Language = language
+			in.Language = a.language
 		}
 		return manager.Start(ctx, "search", in, func(ctx context.Context, run *runs.Run) error {
-			found, err := e.Search(ctx, run, in, fetcher.NewSession())
+			found, err := a.engine.Search(ctx, run, in, a.fetcher.NewSession())
 			if err != nil || !in.Answer {
 				return err
 			}
-			return answerer.Answer(ctx, run, in.Query, found)
+			return a.answerer.Answer(ctx, run, in.Query, found)
 		})
 	}
 }
 
-// runSearch runs one search from the command line, prints its events as
-// they come, then its timeline.
-func runSearch(args []string, ask bool) error {
-	name := "search"
-	if ask {
-		name = "ask"
+// researchStarter starts advanced-mode runs.
+func (a *app) researchStarter(manager *runs.Manager) func(context.Context, research.Input) (string, error) {
+	return func(ctx context.Context, in research.Input) (string, error) {
+		if in.Language == "" {
+			in.Language = a.language
+		}
+		return manager.Start(ctx, "research", in, func(ctx context.Context, run *runs.Run) error {
+			return a.researcher.Run(ctx, run, in)
+		})
 	}
+}
+
+// runSearch runs one search (or research, for the advanced mode) from the
+// command line, prints its events as they come, then its timeline.
+func runSearch(args []string, name string) error {
 	flags := flag.NewFlagSet(name, flag.ContinueOnError)
 	configPath := flags.String("config", configDefault(), "configuration file")
 	asJSON := flags.Bool("json", false, "print raw events as JSON lines")
-	answer := flags.Bool("answer", ask, "write a cited answer from the passages")
+	answer := flags.Bool("answer", name != "search", "write a cited answer from the passages")
 	language := flags.String("language", "", "search language (default: search.language)")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -132,7 +155,7 @@ func runSearch(args []string, ask bool) error {
 	defer st.Close()
 	bus := events.NewBus(st, logger)
 	manager := runs.NewManager(bus, st, logger)
-	e, fetcher, answerer, err := buildEngine(cfg)
+	a, err := buildApp(cfg)
 	if err != nil {
 		return err
 	}
@@ -140,21 +163,26 @@ func runSearch(args []string, ask bool) error {
 	defer cancel()
 	// As serve does at startup: sizing and the refining ranker's
 	// parallelism are measured before the run, outside its timeline.
-	if report, err := e.Warm(ctx); err != nil {
+	if report, err := a.engine.Warm(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, "warm-up failed (run bapsearch check):", err)
 	} else if r := report.Refine; r != nil && !*asJSON {
 		fmt.Printf("refining: %d slot(s), one passage %d ms, %d at once %d ms → %d at a time\n",
 			r.Slots, r.One.Milliseconds(), r.Slots, r.Together.Milliseconds(), r.Chosen)
 	}
 	if *answer && cfg.Answer.Deadline.Duration > 0 {
-		if rate, err := answerer.Warm(ctx); err != nil {
+		if rate, err := a.answerer.Warm(ctx); err != nil {
 			fmt.Fprintln(os.Stderr, "generator warm-up failed (run bapsearch check):", err)
 		} else if !*asJSON {
 			fmt.Printf("generator reads %.0f tokens/s: %s of reading is about %.0f tokens\n", rate, cfg.Answer.Deadline.Duration, rate*cfg.Answer.Deadline.Seconds())
 		}
 	}
 
-	id, err := searchStarter(manager, e, fetcher, answerer, *language)(ctx, engine.SearchInput{Query: query, Language: *language, Answer: *answer})
+	var id string
+	if name == "research" {
+		id, err = a.researchStarter(manager)(ctx, research.Input{Query: query, Language: *language})
+	} else {
+		id, err = a.searchStarter(manager)(ctx, engine.SearchInput{Query: query, Language: *language, Answer: *answer})
+	}
 	if err != nil {
 		return err
 	}
@@ -223,8 +251,55 @@ func (pr *eventPrinter) print(start time.Time, event events.Event) {
 		fmt.Println()
 		pr.streaming = false
 	}
+	// A sub-search of the advanced mode: its ranking is worth a line, the
+	// rest is in the journal.
+	if sub, ok := strings.CutPrefix(event.Type, research.SubPrefix); ok {
+		var p struct {
+			Sub  int             `json:"sub"`
+			Data json.RawMessage `json:"data"`
+		}
+		json.Unmarshal(event.Data, &p)
+		switch sub {
+		case engine.EventResultsDone, engine.EventPagesDone:
+		case engine.EventPassagesRanked:
+			var r engine.PassagesRanked
+			if json.Unmarshal(p.Data, &r) != nil || !r.Final {
+				return
+			}
+		default:
+			return
+		}
+		data := string(p.Data)
+		if len(data) > 120 {
+			data = data[:120] + "…"
+		}
+		fmt.Printf("%7s  %-16s %d: %s\n", elapsed, event.Type, p.Sub, data)
+		return
+	}
 	var summary string
 	switch event.Type {
+	case research.EventPlan:
+		var p research.Plan
+		json.Unmarshal(event.Data, &p)
+		summary = fmt.Sprintf("%d sub-questions by %s (%d ms)", len(p.Subquestions), p.By, p.DurationMS)
+		if p.Reason != "" {
+			summary += " — " + p.Reason
+		}
+		for _, s := range p.Subquestions {
+			summary += fmt.Sprintf("\n%26s%d. %s  [%s]", "", s.ID, s.Question, s.Query)
+		}
+	case research.EventSubquestion:
+		var p research.Subquestion
+		json.Unmarshal(event.Data, &p)
+		summary = fmt.Sprintf("%d %s (round %d, query %q, %d passages, %d relevant)", p.ID, p.State, p.Round, p.Query, p.Passages, p.Relevant)
+		if p.Error != "" {
+			summary += ": " + p.Error
+		}
+	case research.EventDone:
+		var p research.Done
+		json.Unmarshal(event.Data, &p)
+		summary = fmt.Sprintf("stopped: %s after %d round(s), %d answered, %d partly, %d not; %d passages for the answer (%d ms)",
+			p.Stopped, p.Rounds, p.Answered, p.Partly, p.Unanswered, p.Passages, p.DurationMS)
 	case engine.EventResultsRaw:
 		var p engine.ResultsRaw
 		json.Unmarshal(event.Data, &p)
