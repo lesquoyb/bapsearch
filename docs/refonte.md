@@ -574,7 +574,7 @@ de chaque question, 240 pages, `data/eval-corpus`, non versionné) :
    si la mesure de la réponse (bloc 4) la justifie.
 
 
-### Bloc 2 — classement : en cours
+### Bloc 2 — classement : fait
 
 Livré (testé, `-race`) :
 
@@ -739,8 +739,25 @@ l'ordre des moteurs (les pages que le corpus n'a pas téléchargées comptent
 comme sans réponse : 11 pour cet ordre, 34 pour la fusion pondérée). Pas de
 modèle sur le chemin des résultats : la fusion pondérée, gratuite, reste.
 
-*Le juge* (le générateur répond oui/non) : mesure en cours, résultats
-ci-dessous dès qu'ils sont là.
+*Le juge* (le générateur répond oui/non, P(oui) lue dans les logprobs ;
+Qwen3.5 Q8_0, contexte 16 384, mêmes passages ; `check` passe : 0,97 contre
+0,11 pour 0.8B, 0,98 contre 0,02 pour 2B) :
+
+| affinage du top BM25 | top 5 : MRR, temps p50 | top 10 : MRR, temps p50 | s/passage |
+|---|---|---|---|
+| reranker Q4_K_M | 0,83 — 2,5 s | **0,92 — 5,7 s** | ~0,5 |
+| juge Qwen3.5-0.8B | 0,75 — 11,6 s | 0,89 — 28,4 s | ~2,8 |
+| juge Qwen3.5-2B | 0,80 — 22,7 s | 0,83 — 53,5 s | ~5,3 |
+
+Lecture : **sur CPU, le juge n'est pas une alternative au reranker** — 5 à
+10 fois plus lent et moins bon (et le 2B fait moins bien que le 0.8B sur
+ce jeu ; la cause n'est pas analysée). Dans la fenêtre
+d'environ 5 s, il ne jugerait que 1 à 2 passages, autant dire rien de plus
+que BM25 (0,69). Sans reranker, mieux vaut **BM25 seul** (niveau 0) que le
+juge ; `rank.refine = "judge"` reste possible pour qui a un GPU et pas de
+reranker. Le premier passage avait buté sur un `bad allocation` du serveur
+llama.cpp (mémoire de la machine, 15 Go, saturée par plusieurs serveurs) :
+la mesure a repris depuis le cache des scores.
 
 ### Bloc 3 — API et MCP : livré, validation réelle en cours
 
@@ -820,3 +837,27 @@ Livré (testé contre un faux générateur) :
 Pas encore fait : la **reformulation** (§ 6) — à mesurer avant de la mettre
 sur le chemin (sur CPU, elle occupe le générateur pendant que le reranker
 travaille), et l'outil MCP `answer` (bloc 6).
+
+### À trancher — récapitulatif des choix ouverts
+
+Tous implémentés, avec un défaut provisoire ; chacun se change dans la
+config sans toucher au code. Les mesures sont dans les sections des blocs.
+
+| # | Choix | Défaut actuel | Alternatives | Ce qui joue |
+|---|---|---|---|---|
+| 1 | Échéance de lecture `read.deadline` | 4 s | 3 s (72 % des pages), 5 s (78 %) | chaque seconde retarde d'autant le pire cas de la réponse |
+| 2 | Extracteur `read.extractor` | trafilatura | trafilatura-recall | +1 page utile sur 73 contre +22 % de bruit |
+| 3 | yandex dans les moteurs par défaut | oui | le retirer | seul moteur fiable avec google cse ; politique de confidentialité |
+| 4 | Wikipedia / Wikidata | absents | les ajouter | demandent une URL de contact (`SEARXNG_CONTACT_URL`), à toi de la donner |
+| 5 | Début de la lecture `read.start` | majority | first, all | quelques centaines de ms contre des pages parasites |
+| 6 | Poids des moteurs `search.weights` | mwmbl, fynd, bing à 0,5 | poids égaux, poids mesurés | +59 % de pages utiles à 4 pages lues |
+| 7 | Classeur sans modèle `rank.cheap` | bm25 | bm25-trunc5 | trunc5 +2 hit@1 mais recule une question multi-sauts |
+| 8 | Modèle de décision conseillé (exemple de config) | bge-reranker-v2-m3 **Q4_K_M** | FP16 (GPU), Q8_0 (plus lent sur CPU) | 2× plus rapide que FP16 sur CPU, MRR 0,92 contre 0,94 |
+| 9 | Temps d'affinage après la dernière page `rank.deadline` | 2 s | 4 s | ≈ 10 passages affinés (Q4_K_M) contre ≈ 20, MRR 0,92 → 0,94 |
+| 10 | Affinage par le juge (`rank.refine = "judge"`) | jamais par défaut | le proposer sans reranker | sur CPU 5 à 10× plus lent que le reranker et moins bon : BM25 seul vaut mieux |
+| 11 | Seuil de décision du reranker | logit ≥ 0 (llama.cpp) | 0,5 pour un serveur qui renvoie des probabilités | seul llama.cpp vérifié |
+| 12 | Passages de la réponse `answer.passages` | relevant | unrejected, all | temps au premier token contre rappel ; mesure en cours |
+| 13 | Réserve pour la réponse | part d'une page (contexte ÷ `read.sources`) | — | réponses longues coupées (`finish length`) si trop petite |
+| 14 | Vérification de couverture `answer.coverage` | generator | off | un appel court de plus après la réponse |
+| 15 | Reformulation de la requête | absente | à mesurer | sur CPU, occupe le générateur pendant l'affinage |
+| 16 | Limites par défaut du MCP | passages affinés, sinon un par page lue | — | taille de ce que reçoit le client MCP |
