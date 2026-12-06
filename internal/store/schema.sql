@@ -22,3 +22,20 @@ CREATE TABLE events (
     data   TEXT    NOT NULL,           -- JSON
     PRIMARY KEY (run_id, seq)
 ) WITHOUT ROWID;
+
+-- What the user said about a run: the answer, a source, a passage, and the
+-- implicit signals (a source opened). Kept apart from the journal, which
+-- closes with the run; feedback often comes after. Raw material, with the
+-- journal, for the training datasets (docs/refonte.md § 10).
+CREATE TABLE feedback (
+    id            INTEGER PRIMARY KEY,
+    run_id        TEXT    NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+    at            INTEGER NOT NULL,     -- unix milliseconds
+    target        TEXT    NOT NULL,     -- answer | source | passage | open
+    url           TEXT    NOT NULL DEFAULT '',
+    passage_index INTEGER,              -- the passage, for target = passage
+    value         INTEGER NOT NULL,     -- 1 useful, -1 not useful, 0 withdrawn or a mere signal
+    note          TEXT    NOT NULL DEFAULT ''
+);
+
+CREATE INDEX feedback_run ON feedback (run_id);

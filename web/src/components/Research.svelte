@@ -1,0 +1,41 @@
+<script>
+  // The advanced mode's plan, live: each sub-question with its state.
+  let { run } = $props();
+
+  const stateLabel = {
+    pending: 'en attente',
+    searching: 'recherche…',
+    answered: 'couverte',
+    partly: 'partielle',
+    unanswered: 'non couverte',
+    failed: 'échec',
+  };
+</script>
+
+{#if run.subquestions.length}
+  <section class="research">
+    <h3>Sous-questions</h3>
+    <ol>
+      {#each run.subquestions as s (s.id)}
+        <li class="sub {s.state}">
+          <span>{s.question}</span>
+          <span class="badge">{stateLabel[s.state] || s.state}</span>
+          {#if s.queries?.length > 1}
+            <div class="muted small">requêtes : {s.queries.join(' · ')}</div>
+          {/if}
+          {#if s.missing && s.state !== 'answered'}
+            <div class="muted small">manque : {s.missing}</div>
+          {/if}
+        </li>
+      {/each}
+    </ol>
+    {#if run.rounds.length}
+      <p class="muted small">{run.rounds.length} tour{run.rounds.length > 1 ? 's' : ''} de recherche</p>
+    {/if}
+    {#if run.researchDone?.stopped}
+      <p class="muted small">arrêt : {run.researchDone.stopped}</p>
+    {/if}
+  </section>
+{:else if run.running}
+  <p class="muted">découpage de la question…</p>
+{/if}

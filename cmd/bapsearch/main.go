@@ -29,6 +29,7 @@ import (
 	"github.com/lesquoyb/bapsearch/internal/runs"
 	"github.com/lesquoyb/bapsearch/internal/store"
 	"github.com/lesquoyb/bapsearch/internal/timeline"
+	"github.com/lesquoyb/bapsearch/internal/ui"
 )
 
 // version is set at build time with -ldflags "-X main.version=…".
@@ -155,6 +156,9 @@ func serve(args []string) error {
 	}
 	start := searchStarter(manager, searchEngine, fetcher, answerer, cfg.Search.Language)
 	server.EnableSearch(start)
+	server.EnableHistory(st)
+	// The web interface, embedded: everything not routed above.
+	server.Mux().Handle("/", ui.Handler())
 	// MCP clients (Claude Code: claude mcp add --transport http bapsearch
 	// http://host:port/mcp) get the same searches, journaled like the UI's.
 	server.Mux().Handle("/mcp", mcpserver.Handler(mcpserver.New(mcpserver.Deps{

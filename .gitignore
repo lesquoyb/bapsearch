@@ -17,6 +17,9 @@
 # Claude Code session data
 /.claude
 
+# Web interface dependencies (internal/ui/dist, the build, is committed)
+/web/node_modules/
+
 # Python (bench/)
 __pycache__/
 *.pyc

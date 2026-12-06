@@ -435,9 +435,11 @@ func (a *Agent) observe(result llm.Result) {
 }
 
 // Warm measures the generator's reading speed and puts the fixed prompt
-// start in its cache, ahead of the first question.
+// start in its cache, ahead of the first question. The sample source is
+// new each time: a server that already read it (an earlier start, a second
+// agent) would answer from its cache and measure nothing.
 func (a *Agent) Warm(ctx context.Context) (float64, error) {
-	sample := sourceBlock(1, passages.Passage{URL: "https://example.org/warm-up", Title: "Warm-up",
+	sample := sourceBlock(1, passages.Passage{URL: "https://example.org/warm-up", Title: fmt.Sprintf("Warm-up %x", time.Now().UnixNano()),
 		Body: strings.Repeat("The quick brown fox jumps over the lazy dog. Le vif renard brun saute par-dessus le chien paresseux. ", 12)})
 	result, err := a.gen.Stream(ctx, llm.ChatRequest{Messages: Messages("Warm-up?", []string{sample}), MaxTokens: 1}, nil)
 	if err != nil {
