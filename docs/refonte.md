@@ -957,6 +957,51 @@ Vérifié en vrai (2B et reranker Q4_K_M sur CPU) :
   sur les 17 jugés pertinents (3 178 tokens à 73 tokens/s, « environ 44 s »
   annoncés), fin à 80 s.
 
+**Reformulation mesurée (2026-12-07)**, `bapsearch eval reformulate` : pour
+chacune des 32 questions, la recherche telle que tapée part pendant que le
+générateur écrit, en JSON, le besoin et 1 à 3 requêtes (dans la langue de
+la question, demandé explicitement) ; ces requêtes sont cherchées, puis on
+lit 8 pages par variante et on compte celles qui contiennent la réponse
+attendue (30 questions qui en ont une). Variantes : brute ; reformulée
+(les requêtes fusionnées par rang réciproque) ; les deux fusionnées ; les
+deux lues (pages brutes + pages reformulées absentes des brutes) ; et le
+témoin, autant de pages brutes que cette dernière en lit.
+
+| variante | pages lues | pages réponse | questions avec ≥ 1 |
+|---|---|---|---|
+| *run 1 : google cse disponible* | | | |
+| brute | 232 | 124 | 28/30 |
+| reformulée | 240 | 125 | 27/30 |
+| brute + reformulée fusionnées | 240 | 119 | 27/30 |
+| les deux lues | 414 | 211 | 30/30 |
+| *run 2 : google cse suspendu par SearXNG (trop de requêtes), bing muet* | | | |
+| brute | 221 | 66 | 20/30 |
+| reformulée | 232 | 76 | 22/30 |
+| brute + reformulée fusionnées | 232 | 81 | 24/30 |
+| les deux lues | 430 | 129 | 26/30 |
+| témoin : autant de pages brutes | 409 | 114 | 21/30 |
+
+- **Quand le moteur fort répond (run 1), la reformulation n'apporte rien** à
+  pages lues égales (125 contre 124 ; fusionnée, 119). Lire les deux
+  donne 211 pages réponse et 30/30 questions, mais en lisant 78 % de pages
+  en plus (le témoin manquait à ce run).
+- **Quand il est suspendu (run 2), elle aide** : mwmbl et fynd répondent
+  n'importe quoi aux questions françaises en phrase (« mon-adresse-ip.net »
+  pour la capitale de l'Australie) et bien mieux à des mots-clés ; fusionnée
+  81 contre 66 pages réponse, 24 contre 20 questions ; lue en plus, 129
+  contre 114 pour le témoin à pages égales, 26 contre 21 questions.
+- **Coût** : le générateur (2B, CPU) met 6,7 à 6,9 s médians (p90 9 à 10 s) ;
+  les résultats reformulés arrivent vers 8 s après la question contre
+  0,6 à 0,8 s pour les bruts. Et **chaque question coûte jusqu'à 4
+  recherches** : c'est ce volume (essai + run 1, environ 250 recherches)
+  qui a fait suspendre google cse — la reformulation use plus vite le seul
+  moteur fort.
+- Limite du 2B : malgré la consigne, il écrit en anglais les requêtes de
+  12 des 18 questions françaises répondables (et même le besoin) ; au run 1
+  cela coûte les « comment faire » français (14 pages réponse → 1).
+- Le décompte par mots-clés de la réponse attendue reste une approximation
+  de « page utile ».
+
 ### Bloc 5 — interface web, historique, feedback : fait (commit `ce0029a`)
 
 - **Svelte 5** (runes) dans `web/`, compilé par Vite dans `internal/ui/dist`,
@@ -1210,7 +1255,7 @@ config sans toucher au code. Les mesures sont dans les sections des blocs.
 | 12 | ~~Passages de la réponse `answer.passages`~~ | **figé : relevant** | unrejected, all | mesuré : `all` +2 fausses, dit deux fois moins « pas de réponse », +1 juste |
 | 13 | Réserve pour la réponse | part d'une page (contexte ÷ `read.sources`) | — | réponses longues coupées (`finish length`) si trop petite |
 | 14 | Vérification de couverture `answer.coverage` | generator | off | un appel court de plus après la réponse |
-| 15 | Reformulation de la requête (mode simple) | absente | **à mesurer sur le jeu d'éval** (décidé le 2026-12-07) | pages utiles et temps au premier token ; sur CPU, occupe le générateur pendant l'affinage |
+| 15 | Reformulation de la requête (mode simple) | absente | toujours ; seulement quand la recherche brute ne donne rien de pertinent ; laissée au mode avancé | **mesuré (2026-12-07, bloc 4)** : rien à pages égales quand google cse répond, +23 % de pages réponse quand il est suspendu ; ~7 s de générateur sur CPU et jusqu'à 4× plus de recherches, qui font suspendre google cse |
 | 16 | Limites par défaut du MCP | passages affinés, sinon un par page lue | — | taille de ce que reçoit le client MCP |
 | 17 | ~~Temps de lecture du prompt `answer.deadline`~~ | **tranché (2026-12-07) : aucun** (0, le contexte seul), temps de lecture annoncé | 5 s, 10 s, 20 s | mesuré avec le 2B : 0 double le premier token (17,8 s au lieu de 8,4 s médians) pour +1 juste sur 24 |
 | 18 | Générateur de l'exemple de config | Qwen3.5-2B | Qwen3.5-0.8B, Claude, Gemini, autres | **le choix appartient à l'utilisateur** ; ses limites (plan multi-sauts) ne se contournent pas dans le code. Mesuré : le 2B dit mieux « pas de réponse » que le 0.8B (6/6 contre 4/6) et cite mieux |

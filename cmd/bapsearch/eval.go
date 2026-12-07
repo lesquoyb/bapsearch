@@ -40,10 +40,12 @@ func runEval(args []string) error {
 		return evalRank(args[1:])
 	case "results":
 		return evalResults(args[1:])
+	case "reformulate":
+		return evalReformulate(args[1:])
 	case "answer":
 		return evalAnswer(args[1:])
 	default:
-		return errors.New("unknown eval " + args[0] + " (want: engines, corpus, extract, passages, rank, results, answer)")
+		return errors.New("unknown eval " + args[0] + " (want: engines, corpus, extract, passages, rank, results, answer, reformulate)")
 	}
 }
 
@@ -471,4 +473,52 @@ func configDefault() string {
 		return path
 	}
 	return "bapsearch.toml"
+}
+
+// evalReformulate measures the simple mode's query reformulation (docs/
+// refonte.md § 6) before it goes on the path: answer pages read with the
+// question as typed, with the generator's queries, and with both fused,
+// and the time the generator takes.
+func evalReformulate(args []string) error {
+	flags := flag.NewFlagSet("eval reformulate", flag.ContinueOnError)
+	configPath := flags.String("config", configDefault(), "configuration file (generator, SearXNG, engines and weights)")
+	questionsPath := flags.String("questions", "eval/questions.jsonl", "evaluation set")
+	dir := flags.String("dir", "data/eval-reformulate", "where reformulation.jsonl is written")
+	extractorName := flags.String("extractor", "trafilatura", "extractor (decides which pages hold the answer)")
+	sources := flags.Int("sources", 0, "pages read per variant (default: read.sources)")
+	deadline := flags.Duration("deadline", 15*time.Second, "fetch deadline per question (a measurement must end)")
+	pause := flags.Duration("pause", 3*time.Second, "pause between questions")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := config.Load(*configPath)
+	if err != nil {
+		return err
+	}
+	if *sources <= 0 {
+		*sources = cfg.Read.Sources
+	}
+	questions, err := eval.Load(*questionsPath)
+	if err != nil {
+		return err
+	}
+	extractor, err := extract.ByName(*extractorName)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	study, err := eval.MeasureReformulation(ctx, eval.ReformulateSetup{
+		Search:    search.NewSearXNG(cfg.Search.SearXNGURL, cfg.Search.Engines, nil).WithWeights(cfg.Search.Weights),
+		Fetcher:   fetch.New(nil, cfg.Read.AllowPrivate),
+		Extractor: extractor,
+		Generator: newGenerator(cfg.Models.Generator).Generator,
+		Sources:   *sources,
+		Deadline:  *deadline,
+		Pause:     *pause,
+	}, questions, *dir, os.Stdout)
+	if study != nil {
+		study.Print(os.Stdout)
+	}
+	return err
 }
