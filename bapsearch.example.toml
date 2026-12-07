@@ -41,12 +41,18 @@ mwmbl = 0.5
 fynd = 0.5
 bing = 0.5
 
+# No time bound by default, here as in the advanced mode: every page is
+# waited for and every passage refined; the user stops it when they want
+# (the "arrêter et répondre" button, Ctrl+C on the command line, `minutes`
+# for an MCP client) and gets what was found by then. Each bound below can
+# be set instead.
+
 # How result pages are read: the top `sources` results, all fetched under
-# one deadline (not per page). Measured on a real corpus: 3s keeps 72% of
-# the pages, 5s 78% (about all reachable ones).
+# one optional deadline (not per page). Measured on a real corpus: 3s keeps
+# 72% of the pages, 5s 78% (about all reachable ones).
 [read]
 sources = 8
-deadline = "4s"
+deadline = "0s"               # e.g. "4s"; "0s": no bound (also the wait for a relayed picture)
 extractor = "trafilatura"     # trafilatura-recall: +1 page in 73 kept, more noise
 # Reading starts once the engines that answered weigh at least as much as
 # those still searching ("majority"), so a fast engine known for off-topic
@@ -60,11 +66,11 @@ allow_private = false
 
 # How passages are ordered: BM25 orders every passage as pages arrive, then
 # the decision model (or the generator as a yes/no judge) rescores the best
-# ones, head first, until `deadline` after the last page.
+# ones, head first, until all are, or until `deadline` after the last page.
 [rank]
 cheap = "bm25"                # or bm25-trunc5 (words cut to 5 letters)
 # refine = "rerank"           # default with [models.scorer]; "judge" or "none"
-deadline = "2s"
+deadline = "0s"               # e.g. "2s"; "0s": no bound
 # instruction = ""            # given to the decision model with the question
 
 # The cited answer. Its passages fill the generator's real context, best
@@ -72,7 +78,7 @@ deadline = "2s"
 [answer]
 passages = "relevant"   # judged relevant by the decision model; or "unrejected", "all"
 coverage = "generator"  # after answering, check the question was answered; or "off"
-deadline = "10s"        # time the generator may spend reading the prompt (measured speed); "0s": the context alone
+deadline = "0s"         # time the generator may spend reading the prompt (measured speed), e.g. "10s"; "0s": the context alone
 
 # Advanced mode: the question is broken into sub-questions, each is searched,
 # those the pages do not answer are searched again with new queries, then one
@@ -80,9 +86,7 @@ deadline = "10s"        # time the generator may spend reading the prompt (measu
 # is read even past answer.deadline). A sub-question that needs another's
 # answer waits for it and is rewritten with it before being searched.
 [research]
-# No bound by default: it goes to the end of the question, and the user stops
-# it when they want (the "arrêter et répondre" button, Ctrl+C on the command
-# line): the answer is then written from what was found.
+# No bound by default either: it goes to the end of the question.
 rounds = 0          # searches of one sub-question at most (new queries while unanswered); 0: no bound
 deadline = "0s"     # time for planning and searching; "0s": no bound
 answer_deadline = "0s"   # time to read the synthesis's prompt, as answer.deadline; "0s": the context alone

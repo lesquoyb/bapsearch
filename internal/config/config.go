@@ -69,7 +69,9 @@ type ReadConfig struct {
 	// Sources is how many top results are read per search.
 	Sources int `toml:"sources"`
 	// Deadline bounds the whole reading batch (not each page): pages not in
-	// by then are reported as abandoned.
+	// by then are reported as abandoned. 0 (default): every page is waited
+	// for, until the user asks the run to answer with what it has. Also the
+	// wait for a relayed picture's first bytes.
 	Deadline Duration `toml:"deadline"`
 	// Extractor picks the content extractor: trafilatura (default),
 	// trafilatura-fallback, trafilatura-recall or readability.
@@ -98,7 +100,8 @@ type RankConfig struct {
 	// "none". Empty: rerank when a scorer is configured, else none.
 	Refine string `toml:"refine"`
 	// Deadline is how long refining may go on once every page is settled;
-	// passages it has not reached keep the cheap order.
+	// passages it has not reached keep the cheap order. 0 (default): every
+	// passage is refined, until the user asks the run to answer.
 	Deadline Duration `toml:"deadline"`
 	// Instruction is given to the decision model with the question (empty:
 	// the question alone).
@@ -142,7 +145,7 @@ type AnswerConfig struct {
 	// (the wait for the first token once passages are ranked): passages go
 	// in as long as their reading fits, at the server's measured speed; the
 	// best one always does (in the advanced mode, the best of each
-	// sub-question). "0s": only the context bounds the prompt.
+	// sub-question). 0 (default): only the context bounds the prompt.
 	Deadline Duration `toml:"deadline"`
 }
 
@@ -226,22 +229,20 @@ func Defaults() Config {
 			Weights:    DefaultWeights(),
 			Language:   "auto",
 		},
+		// No time bound by default, in either mode: the run goes to the end
+		// of the question, and the user asks it to answer with what it has.
 		Read: ReadConfig{
 			Sources:   8,
-			Deadline:  Duration{4 * time.Second},
 			Extractor: "trafilatura",
 			Start:     "majority",
 		},
 		Rank: RankConfig{
-			Cheap:    "bm25",
-			Deadline: Duration{2 * time.Second},
+			Cheap: "bm25",
 		},
 		Answer: AnswerConfig{
 			Passages: "relevant",
 			Coverage: "generator",
-			Deadline: Duration{10 * time.Second},
 		},
-		// The advanced mode has no bound by default.
 		Models: ModelsConfig{
 			Generator: Endpoint{
 				Provider:    "openai",
@@ -387,8 +388,8 @@ func (c Config) Validate() error {
 	default:
 		problems = append(problems, fmt.Sprintf("read.start %q is not one of majority, first, all", c.Read.Start))
 	}
-	if c.Read.Deadline.Duration <= 0 {
-		problems = append(problems, "read.deadline must be positive (e.g. \"4s\")")
+	if c.Read.Deadline.Duration < 0 {
+		problems = append(problems, "read.deadline must not be negative (\"0s\": no time bound)")
 	}
 	if !c.Models.Generator.Enabled() {
 		problems = append(problems, "models.generator.base_url is required (e.g. http://localhost:8080/v1)")
@@ -407,7 +408,7 @@ func (c Config) Validate() error {
 		problems = append(problems, fmt.Sprintf("rank.refine %q is not one of rerank, judge, none", c.Rank.Refine))
 	}
 	if c.Rank.Deadline.Duration < 0 {
-		problems = append(problems, "rank.deadline must not be negative")
+		problems = append(problems, "rank.deadline must not be negative (\"0s\": no time bound)")
 	}
 	switch c.Answer.Passages {
 	case "relevant", "unrejected", "all":

@@ -110,7 +110,13 @@ func (a *app) searchStarter(manager *runs.Manager) func(context.Context, engine.
 			in.Language = a.language
 		}
 		return manager.Start(ctx, "search", in, func(ctx context.Context, run *runs.Run) error {
-			found, err := a.engine.Search(ctx, run, in, a.fetcher.NewSession())
+			// Reading and ranking end when the user asks for an answer with
+			// what was found (runs.Gathering): it is kept and answered from.
+			gathering := runs.Gathering(ctx)
+			found, err := a.engine.Search(gathering, run, in, a.fetcher.NewSession())
+			if err != nil && ctx.Err() == nil && errors.Is(context.Cause(gathering), runs.ErrConcluded) {
+				err = nil
+			}
 			if err != nil || !in.Answer {
 				return err
 			}
@@ -167,9 +173,10 @@ func runSearch(args []string, name string) error {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	// Ctrl+C during a research stops the searching: the answer is written
-	// from what was found. Otherwise, or the second time, it cancels.
-	var researching atomic.Pointer[string]
+	// The first Ctrl+C during a run stops the searching and reading: what
+	// was found is kept and the answer is written from it. Before the run,
+	// or the second time, it cancels.
+	var running atomic.Pointer[string]
 	interrupts := make(chan os.Signal, 1)
 	signal.Notify(interrupts, os.Interrupt)
 	defer signal.Stop(interrupts)
@@ -181,9 +188,9 @@ func runSearch(args []string, name string) error {
 			case <-ctx.Done():
 				return
 			}
-			if id := researching.Load(); id != nil && !concluded {
+			if id := running.Load(); id != nil && !concluded {
 				concluded = true
-				fmt.Fprintln(os.Stderr, "\nstopping the search: the answer is written from what was found (Ctrl+C again to cancel)")
+				fmt.Fprintln(os.Stderr, "\nstopping the search: what was found is kept (Ctrl+C again to cancel)")
 				manager.Conclude(*id)
 				continue
 			}
@@ -199,11 +206,15 @@ func runSearch(args []string, name string) error {
 		fmt.Printf("refining: %d slot(s), one passage %d ms, %d at once %d ms → %d at a time\n",
 			r.Slots, r.One.Milliseconds(), r.Slots, r.Together.Milliseconds(), r.Chosen)
 	}
-	if *answer && cfg.Answer.Deadline.Duration > 0 {
+	// The reading speed announces the wait for the answer (and bounds it
+	// with answer.deadline); only a local server reports it.
+	if *answer && cfg.Models.Generator.Provider == "openai" {
 		if rate, err := a.answerer.Warm(ctx); err != nil {
 			fmt.Fprintln(os.Stderr, "generator warm-up failed (run bapsearch check):", err)
-		} else if !*asJSON {
+		} else if !*asJSON && cfg.Answer.Deadline.Duration > 0 {
 			fmt.Printf("generator reads %.0f tokens/s: %s of reading is about %.0f tokens\n", rate, cfg.Answer.Deadline.Duration, rate*cfg.Answer.Deadline.Seconds())
+		} else if !*asJSON {
+			fmt.Printf("generator reads %.0f tokens/s\n", rate)
 		}
 	}
 
@@ -216,9 +227,7 @@ func runSearch(args []string, name string) error {
 	if err != nil {
 		return err
 	}
-	if name == "research" {
-		researching.Store(&id)
-	}
+	running.Store(&id)
 	cursor, err := bus.Subscribe(ctx, id, 0)
 	if err != nil {
 		return err

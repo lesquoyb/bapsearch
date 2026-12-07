@@ -80,9 +80,14 @@
       {run.phase}
     </span>
     {#if elapsed}<span class="muted">{elapsed}</span>{/if}
-    {#if run.running && run.kind === 'research' && !run.researchDone && !run.concluding}
-      <button type="button" class="link" onclick={() => concludeRun(id)}
-        title="arrêter de chercher et écrire la réponse avec ce qui a déjà été trouvé">arrêter et répondre</button>
+    {#if run.running && run.gathering && !run.concluding}
+      {#if run.input.answer || run.kind === 'research'}
+        <button type="button" class="link" onclick={() => concludeRun(id)}
+          title="arrêter de chercher et écrire la réponse avec ce qui a déjà été trouvé">arrêter et répondre</button>
+      {:else}
+        <button type="button" class="link" onclick={() => concludeRun(id)}
+          title="arrêter de lire les pages et garder ce qui a déjà été lu et classé">arrêter la lecture</button>
+      {/if}
     {/if}
     {#if run.running}
       <button type="button" class="link" onclick={() => cancelRun(id)}>annuler</button>

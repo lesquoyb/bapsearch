@@ -53,7 +53,7 @@ func New(d Deps, version string) *mcp.Server {
 		Name: "search",
 		Description: "Search the web and read the top pages. Returns the results read and the passages of those pages " +
 			"that best answer the query, ranked (each with its URL, so it can be cited). Use read_page for a whole page, " +
-			"find_passages to dig into one page.",
+			"find_passages to dig into one page. Every page is waited for: minutes returns what was found after that long.",
 	}, t.search)
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "read_page",
@@ -66,7 +66,8 @@ func New(d Deps, version string) *mcp.Server {
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "answer",
 		Description: "Search the web and answer the question from the pages read, citing them as [n] (the sources are listed). " +
-			"Says so when no page answers. Slower than search: a local model writes the answer.",
+			"Says so when no page answers. Slower than search: a local model writes the answer. Every page is waited for: " +
+			"minutes answers from what was found after that long.",
 	}, t.answer)
 	if d.Research != nil {
 		mcp.AddTool(server, &mcp.Tool{
@@ -108,9 +109,10 @@ type Result struct {
 }
 
 type SearchInput struct {
-	Query    string `json:"query" jsonschema:"the question or keywords"`
-	Language string `json:"language,omitempty" jsonschema:"search language such as fr or en-US (default: the server's)"`
-	Limit    int    `json:"limit,omitempty" jsonschema:"how many passages to return (default: those the decision model verified, else one per page read)"`
+	Query    string  `json:"query" jsonschema:"the question or keywords"`
+	Language string  `json:"language,omitempty" jsonschema:"search language such as fr or en-US (default: the server's)"`
+	Limit    int     `json:"limit,omitempty" jsonschema:"how many passages to return (default: those the decision model verified, else one per page read)"`
+	Minutes  float64 `json:"minutes,omitempty" jsonschema:"stop reading and ranking after this many minutes and return what was found (default: no bound, every page is waited for)"`
 }
 
 type SearchOutput struct {
@@ -129,10 +131,14 @@ type SearchOutput struct {
 }
 
 func (t tools) search(ctx context.Context, _ *mcp.CallToolRequest, in SearchInput) (*mcp.CallToolResult, SearchOutput, error) {
+	if in.Minutes < 0 {
+		return nil, SearchOutput{}, errors.New("minutes must not be negative")
+	}
 	runID, err := t.d.Start(ctx, engine.SearchInput{Query: in.Query, Language: in.Language})
 	if err != nil {
 		return nil, SearchOutput{}, err
 	}
+	defer t.concludeAfter(runID, in.Minutes)()
 	out := SearchOutput{RunID: runID}
 	byKey := map[string]passages.Passage{}
 	var results []search.Result
@@ -341,8 +347,9 @@ func progressMessage(event events.Event) string {
 }
 
 type AnswerInput struct {
-	Query    string `json:"query" jsonschema:"the question"`
-	Language string `json:"language,omitempty" jsonschema:"search language such as fr or en-US (default: the server's)"`
+	Query    string  `json:"query" jsonschema:"the question"`
+	Language string  `json:"language,omitempty" jsonschema:"search language such as fr or en-US (default: the server's)"`
+	Minutes  float64 `json:"minutes,omitempty" jsonschema:"stop reading and ranking after this many minutes and answer from what was found (default: no bound, every page is waited for)"`
 }
 
 // Source is a passage the answer could cite as [N].
@@ -377,10 +384,14 @@ type AnswerOutput struct {
 }
 
 func (t tools) answer(ctx context.Context, req *mcp.CallToolRequest, in AnswerInput) (*mcp.CallToolResult, AnswerOutput, error) {
+	if in.Minutes < 0 {
+		return nil, AnswerOutput{}, errors.New("minutes must not be negative")
+	}
 	runID, err := t.d.Start(ctx, engine.SearchInput{Query: in.Query, Language: in.Language, Answer: true})
 	if err != nil {
 		return nil, AnswerOutput{}, err
 	}
+	defer t.concludeAfter(runID, in.Minutes)()
 	out, err := t.collectAnswer(ctx, req, runID)
 	return nil, out, err
 }
@@ -400,12 +411,20 @@ func (t tools) deepResearch(ctx context.Context, req *mcp.CallToolRequest, in Re
 	if err != nil {
 		return nil, AnswerOutput{}, err
 	}
-	if in.Minutes > 0 && t.d.Conclude != nil {
-		timer := time.AfterFunc(time.Duration(in.Minutes*float64(time.Minute)), func() { t.d.Conclude(runID) })
-		defer timer.Stop()
-	}
+	defer t.concludeAfter(runID, in.Minutes)()
 	out, err := t.collectAnswer(ctx, req, runID)
 	return nil, out, err
+}
+
+// concludeAfter asks the run to answer with what it found once minutes
+// have passed (0: never): an MCP client has no button. Call the returned
+// function when the run is followed to its end.
+func (t tools) concludeAfter(runID string, minutes float64) func() {
+	if minutes <= 0 || t.d.Conclude == nil {
+		return func() {}
+	}
+	timer := time.AfterFunc(time.Duration(minutes*float64(time.Minute)), func() { t.d.Conclude(runID) })
+	return func() { timer.Stop() }
 }
 
 // collectAnswer follows a run to its end and gathers its answer.

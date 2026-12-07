@@ -194,9 +194,10 @@ func serve(args []string) error {
 			attrs = append(attrs, "refine_slots", r.Slots, "refine_one_ms", r.One.Milliseconds(),
 				"refine_together_ms", r.Together.Milliseconds(), "refine_parallel", r.Chosen)
 		}
-		// Only a local server reports how fast it reads a prompt (llama.cpp
+		// The reading speed announces the wait for each answer (and bounds
+		// it with answer.deadline). Only a local server reports it (llama.cpp
 		// timings); a hosted API would be paid a request to measure nothing.
-		if cfg.Answer.Deadline.Duration > 0 && cfg.Models.Generator.Provider == "openai" {
+		if cfg.Models.Generator.Provider == "openai" {
 			rate, err := answerer.Warm(baseCtx)
 			if err != nil {
 				logger.Warn("generator_warm_up_failed", "error", err.Error(), "hint", "run bapsearch check")

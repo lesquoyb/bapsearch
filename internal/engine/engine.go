@@ -43,7 +43,8 @@ type Emitter interface {
 type Config struct {
 	// Sources is how many top results are read.
 	Sources int
-	// FetchDeadline bounds the whole reading batch, from its first fetch.
+	// FetchDeadline bounds the whole reading batch, from its first fetch
+	// (0: no bound but the context).
 	FetchDeadline time.Duration
 	// ReadStart is when reading starts: ReadMajority (default), ReadFirst
 	// or ReadAll. Once started, the newcomers of each later answer are read
@@ -61,7 +62,8 @@ type Config struct {
 	// Refine, optional, rescores the head of the cheap order: the decision
 	// model or the generator as judge. RefineParallel passages go per call
 	// (0: as many as the ranker's server runs at once); refining stops
-	// RefineDeadline after the last page is settled.
+	// RefineDeadline after the last page is settled (0: once every passage
+	// is refined, or the context ends).
 	Refine         rank.Ranker
 	RefineParallel int
 	RefineDeadline time.Duration
@@ -203,10 +205,14 @@ func (e *Engine) Search(ctx context.Context, run Emitter, in SearchInput, sessio
 	})
 	run.Emit(EventResultsDone, ResultsDone{Engines: outcome.Engines, Results: outcome.Results})
 	found := Found{Results: outcome.Results}
-	if err != nil {
+	if err != nil && ctx.Err() == nil {
 		return found, err
 	}
-	r.readTop(ctx, outcome.Results, sources)
+	// Stopped (ctx done: the user asked for an answer with what was found,
+	// or cancelled): the pages already read stay, ranked as far as it went.
+	if ctx.Err() == nil {
+		r.readTop(ctx, outcome.Results, sources)
+	}
 	r.wg.Wait()
 	run.Emit(EventPagesDone, r.summary())
 	found.Ranked, found.Passages = ranking.finish()
@@ -258,8 +264,13 @@ func (r *reader) readTop(ctx context.Context, results []search.Result, sources i
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.fetchCtx == nil {
-		// The deadline covers the whole batch, from the first fetch.
-		r.fetchCtx, r.cancelFetch = context.WithTimeout(ctx, r.engine.cfg.FetchDeadline)
+		// The deadline covers the whole batch, from the first fetch; 0: no
+		// bound but ctx (the user asking the run to answer).
+		if d := r.engine.cfg.FetchDeadline; d > 0 {
+			r.fetchCtx, r.cancelFetch = context.WithTimeout(ctx, d)
+		} else {
+			r.fetchCtx, r.cancelFetch = context.WithCancel(ctx)
+		}
 	}
 	for rank, result := range results {
 		if rank >= sources {

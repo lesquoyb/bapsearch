@@ -148,9 +148,10 @@ type (
 		// time bound: the best one, and those the search asked to keep
 		// (engine.Found.Keep: the best of each sub-question).
 		OverTime int `json:"over_time,omitempty"`
-		// ReadTokensPerS is the reading speed the time bound used (0: none);
-		// ReadTokens the tokens the server is expected to read (the prompt
-		// minus its cached start).
+		// ReadTokensPerS is the generator's measured reading speed (0: not
+		// known yet), which the time bound uses if there is one; ReadTokens
+		// the tokens the server is expected to read (the prompt minus its
+		// cached start). Together they announce the wait for the answer.
 		ReadTokensPerS float64 `json:"read_tokens_per_s,omitempty"`
 		ReadTokens     int     `json:"read_tokens,omitempty"`
 	}
@@ -307,9 +308,11 @@ func (a *Agent) Prepare(ctx context.Context, question string, found engine.Found
 	// Time: what the server can read before the deadline, beyond the
 	// question (the cached start costs nothing).
 	timeRoom := -1
-	if rate, prefix := a.readingSpeed(ctx); a.cfg.Deadline > 0 && rate > 0 {
+	if rate, prefix := a.readingSpeed(ctx); rate > 0 {
 		budget.ReadTokensPerS = rate
-		timeRoom = int(rate*a.cfg.Deadline.Seconds()) - (base.Tokens - prefix)
+		if a.cfg.Deadline > 0 {
+			timeRoom = int(rate*a.cfg.Deadline.Seconds()) - (base.Tokens - prefix)
+		}
 	}
 	var given []Source
 	var blocks []string

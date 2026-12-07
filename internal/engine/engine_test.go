@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -452,5 +453,83 @@ func TestReadAndRankPage(t *testing.T) {
 	}
 	if _, err := e.ReadPage(context.Background(), fetch.New(nil, true).NewSession(), server.URL+"/blocked", ""); err == nil {
 		t.Fatal("a blocked page must be an error")
+	}
+}
+
+// cancelOn ends the search's context on an event, as the user asking the
+// run to answer with what it found does.
+type cancelOn struct {
+	*recorder
+	kind   string
+	cancel func()
+}
+
+func (c cancelOn) Emit(kind string, data any) error {
+	c.recorder.Emit(kind, data)
+	if kind == c.kind {
+		c.cancel()
+	}
+	return nil
+}
+
+// With no fetch deadline, a page that never comes holds the search until
+// it is stopped; what was read by then is kept, ranked.
+func TestStoppedSearchKeepsWhatWasRead(t *testing.T) {
+	server := pages(t)
+	provider := fakeProvider{first: []string{server.URL + "/a", server.URL + "/slow"}, second: []string{server.URL + "/b"}, delay: time.Hour}
+	e := newEngine(provider, wordScorer{}, Config{Sources: 5, ReadStart: ReadFirst})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rec := &recorder{}
+	start := time.Now()
+	found, err := e.Search(ctx, cancelOn{rec, EventPassagesRanked, cancel}, SearchInput{Query: "hauteur tour eiffel"}, fetch.New(nil, true).NewSession())
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("the search must end once stopped, took %s", elapsed)
+	}
+	if len(found.Passages) == 0 {
+		t.Fatal("the passages of the page read before the stop are lost")
+	}
+	for _, p := range found.Passages {
+		if p.URL != server.URL+"/a" {
+			t.Fatalf("passage of %s, only /a was read", p.URL)
+		}
+	}
+	done := rec.all(EventPagesDone)
+	if len(done) != 1 || done[0].data.(PagesDone).Read != 1 || done[0].data.(PagesDone).Abandoned == 0 {
+		t.Fatalf("pages.done = %+v", done)
+	}
+}
+
+// Without deadlines every passage is refined, however long it takes; a stop
+// ends refining and the cheap order stands for the rest.
+func TestRankingWithoutDeadline(t *testing.T) {
+	server := pages(t)
+	provider := fakeProvider{first: []string{server.URL + "/a", server.URL + "/b"}}
+	var calls int32
+	e := newEngine(provider, wordScorer{}, Config{Sources: 5,
+		Refine: slowRanker{delay: 30 * time.Millisecond, calls: &calls, mu: &sync.Mutex{}}, RefineParallel: 1})
+	rec := &recorder{}
+	if _, err := e.Search(context.Background(), rec, SearchInput{Query: "hauteur tour eiffel"}, fetch.New(nil, true).NewSession()); err != nil {
+		t.Fatal(err)
+	}
+	if final := finalRanking(t, rec); final.Refined != len(final.Ranking) || final.Unrefined != 0 {
+		t.Fatalf("every passage must be refined: %+v", final)
+	}
+
+	e = newEngine(provider, wordScorer{}, Config{Sources: 5,
+		Refine: slowRanker{delay: time.Hour, calls: &calls, mu: &sync.Mutex{}}, RefineParallel: 1})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rec = &recorder{}
+	start := time.Now()
+	found, err := e.Search(ctx, cancelOn{rec, EventPagesDone, cancel}, SearchInput{Query: "hauteur tour eiffel"}, fetch.New(nil, true).NewSession())
+	if !errors.Is(err, context.Canceled) || time.Since(start) > 2*time.Second {
+		t.Fatalf("stopped refining: err %v after %s", err, time.Since(start))
+	}
+	if final := finalRanking(t, rec); final.Refined != 0 || len(found.Passages) != len(final.Ranking) || len(found.Passages) == 0 {
+		t.Fatalf("the cheap order must stand: %+v, %d passages", final, len(found.Passages))
 	}
 }

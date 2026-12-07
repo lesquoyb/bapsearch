@@ -71,7 +71,7 @@ export class Run {
     if (this.status === 'cancelled') return 'annulé';
     if (this.status === 'lost') return 'connexion perdue';
     if (this.status === 'connecting') return 'connexion…';
-    if (this.concluding && !this.researchDone) return 'arrêt de la recherche…';
+    if (this.concluding && this.gathering) return 'arrêt de la recherche…';
     if (this.subquestions.length && !this.researchDone) return 'recherche approfondie…';
     if (this.answerDone && this.input.answer && !this.coverage && !this.coverageError) return 'vérification de la réponse…';
     if (this.budget && !this.answerDone) return this.serverStatus || (this.answer ? 'rédaction…' : 'lecture des sources par le modèle…');
@@ -84,6 +84,13 @@ export class Run {
       return read ? `lecture des pages (${read})…` : 'lecture des pages…';
     }
     return 'recherche…';
+  }
+
+  // gathering: the run is still searching, reading or ranking, which the
+  // user can ask it to stop to answer with what it found.
+  get gathering() {
+    if (this.kind === 'research') return !this.researchDone;
+    return !this.ranking?.final;
   }
 
   get running() {

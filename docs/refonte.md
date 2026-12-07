@@ -927,6 +927,36 @@ Pas encore fait : la **reformulation** de la requête (§ 6), à mesurer avant
 de la mettre sur le chemin (sur CPU, elle occupe le générateur pendant que
 le reranker travaille). L'outil MCP `answer` est venu au bloc 6.
 
+**Après décision (2026-12-07), mode simple sans borne de temps** : comme le
+mode avancé, la recherche simple va au bout par défaut — `read.deadline`,
+`rank.deadline` et `answer.deadline` valent 0 (aucune borne) et restent
+réglables. Toutes les pages sont attendues, tous les passages affinés, et le
+générateur lit tout ce que son contexte tient. L'utilisateur arrête quand il
+veut : « arrêter et répondre » (« arrêter la lecture » sans réponse
+demandée) pendant la lecture et le classement, `POST /api/runs/{id}/conclude`,
+le premier Ctrl+C de `search`/`ask`, `minutes` pour les outils MCP `search`
+et `answer` (un client MCP n'a pas de bouton). La recherche s'arrête alors,
+**garde les pages déjà lues** et leurs passages, classés aussi loin que
+l'affinage est allé (le reste dans l'ordre BM25), et la réponse s'écrit
+avec. Le temps n'est plus borné mais il est **annoncé** : les pages encore
+en lecture sont affichées, et l'événement `budget` porte la vitesse de
+lecture mesurée du générateur dès qu'elle est connue (« le modèle lit les
+sources… environ N s »), avec ou sans borne ; l'échauffement la mesure au
+démarrage pour tout serveur local.
+
+Vérifié en vrai (2B et reranker Q4_K_M sur CPU) :
+
+- « how tall is the eiffel tower », sans arrêt : bouton visible pendant la
+  lecture puis le classement, disparu une fois le classement final ; tous
+  les passages affinés, « environ 129 s » de lecture annoncés, premier mot
+  à 154 s, fin à 218 s, réponse juste (330 m). Limite du 2B : avec 25
+  sources dans le prompt il les cite toutes, [1]…[25], à chaque phrase.
+- « who designed the eiffel tower », arrêt demandé pendant l'affinage :
+  `pages.done` (7 pages lues), `run.concluding`, classement final avec 17
+  passages affinés sur 119 (102 laissés dans l'ordre BM25), réponse écrite
+  sur les 17 jugés pertinents (3 178 tokens à 73 tokens/s, « environ 44 s »
+  annoncés), fin à 80 s.
+
 ### Bloc 5 — interface web, historique, feedback : fait (commit `ce0029a`)
 
 - **Svelte 5** (runes) dans `web/`, compilé par Vite dans `internal/ui/dist`,
@@ -1166,23 +1196,23 @@ config sans toucher au code. Les mesures sont dans les sections des blocs.
 
 | # | Choix | Défaut actuel | Alternatives | Ce qui joue |
 |---|---|---|---|---|
-| 1 | Échéance de lecture `read.deadline` | 4 s | 3 s (72 % des pages), 5 s (78 %) | chaque seconde retarde d'autant le pire cas de la réponse |
-| 2 | Extracteur `read.extractor` | trafilatura | trafilatura-recall | +1 page utile sur 73 contre +22 % de bruit |
+| 1 | ~~Échéance de lecture `read.deadline`~~ | **tranché (2026-12-07) : aucune** (0), comme `rank.deadline` et `answer.deadline` (n° 9, 17) ; « arrêter et répondre » pendant la lecture et le classement | 3 s (72 % des pages), 4 s, 5 s (78 %) | aller au bout de la question ; le temps est annoncé (pages en lecture, temps de lecture du générateur) |
+| 2 | ~~Extracteur `read.extractor`~~ | **figé (2026-12-07) : trafilatura** | trafilatura-recall | +1 page utile sur 73 contre +22 % de bruit |
 | 3 | ~~yandex dans les moteurs par défaut~~ | **tranché : retiré** (2026-12-07) | l'ajouter dans `search.engines` | il reste google cse comme seul moteur fort : quand il est limité, mwmbl, fynd et bing seuls ; duckduckgo toujours bloqué par captcha d'ici, brave répond de nouveau mais limite les rafales |
 | 4 | ~~Wikipedia / Wikidata~~ | **tranché : optionnels**, documentés (`SEARXNG_CONTACT_URL`, README, `.env.example`) | un onboarding au premier lancement (n° 27) | à l'utilisateur de donner son contact |
-| 5 | Début de la lecture `read.start` | majority | first, all | quelques centaines de ms contre des pages parasites |
-| 6 | Poids des moteurs `search.weights` | mwmbl, fynd, bing à 0,5 | poids égaux, poids mesurés | +59 % de pages utiles à 4 pages lues |
-| 7 | Classeur sans modèle `rank.cheap` | bm25 | bm25-trunc5 | trunc5 +2 hit@1 mais recule une question multi-sauts |
-| 8 | Modèle de décision conseillé (exemple de config) | bge-reranker-v2-m3 **Q4_K_M** | FP16 (GPU), Q8_0 (plus lent sur CPU) | 2× plus rapide que FP16 sur CPU, MRR 0,92 contre 0,94 |
-| 9 | Temps d'affinage après la dernière page `rank.deadline` | 2 s | 4 s | en vrai 2 à 6 passages affinés (Q4_K_M, CPU) ; 4 s en donnerait environ deux fois plus, +2 s avant la réponse |
-| 10 | Affinage par le juge (`rank.refine = "judge"`) | jamais par défaut | le proposer sans reranker | sur CPU 5 à 10× plus lent que le reranker et moins bon : BM25 seul vaut mieux |
-| 11 | Seuil de décision du reranker | logit ≥ 0 (llama.cpp) | 0,5 pour un serveur qui renvoie des probabilités | seul llama.cpp vérifié |
-| 12 | Passages de la réponse `answer.passages` | relevant | unrejected, all | mesuré : `all` +2 fausses, dit deux fois moins « pas de réponse », +1 juste ; `relevant` gardé |
+| 5 | ~~Début de la lecture `read.start`~~ | **figé (2026-12-07) : majority** | first, all | quelques centaines de ms contre des pages parasites |
+| 6 | ~~Poids des moteurs `search.weights`~~ | **figé : mwmbl, fynd, bing à 0,5** | poids égaux, poids mesurés | +59 % de pages utiles à 4 pages lues |
+| 7 | ~~Classeur sans modèle `rank.cheap`~~ | **figé : bm25** | bm25-trunc5 | trunc5 +2 hit@1 mais recule une question multi-sauts |
+| 8 | ~~Modèle de décision conseillé (exemple de config)~~ | **figé : bge-reranker-v2-m3 Q4_K_M** | FP16 (GPU), Q8_0 (plus lent sur CPU) | 2× plus rapide que FP16 sur CPU, MRR 0,92 contre 0,94 ; le choix reste à l'utilisateur |
+| 9 | ~~Temps d'affinage après la dernière page `rank.deadline`~~ | **tranché : aucun** (0) : tous les passages sont affinés, sauf arrêt demandé | 2 s, 4 s | sur CPU, environ 350 ms par passage (Q4_K_M) |
+| 10 | ~~Affinage par le juge (`rank.refine = "judge"`)~~ | **figé : jamais par défaut** | le proposer sans reranker | sur CPU 5 à 10× plus lent que le reranker et moins bon : BM25 seul vaut mieux |
+| 11 | ~~Seuil de décision du reranker~~ | **figé : logit ≥ 0** (llama.cpp) | 0,5 pour un serveur qui renvoie des probabilités | seul llama.cpp vérifié |
+| 12 | ~~Passages de la réponse `answer.passages`~~ | **figé : relevant** | unrejected, all | mesuré : `all` +2 fausses, dit deux fois moins « pas de réponse », +1 juste |
 | 13 | Réserve pour la réponse | part d'une page (contexte ÷ `read.sources`) | — | réponses longues coupées (`finish length`) si trop petite |
 | 14 | Vérification de couverture `answer.coverage` | generator | off | un appel court de plus après la réponse |
-| 15 | Reformulation de la requête | absente | à mesurer | sur CPU, occupe le générateur pendant l'affinage |
+| 15 | Reformulation de la requête (mode simple) | absente | **à mesurer sur le jeu d'éval** (décidé le 2026-12-07) | pages utiles et temps au premier token ; sur CPU, occupe le générateur pendant l'affinage |
 | 16 | Limites par défaut du MCP | passages affinés, sinon un par page lue | — | taille de ce que reçoit le client MCP |
-| 17 | Temps de lecture du prompt `answer.deadline` | 10 s | 5 s, 20 s, 0 (le contexte seul) | mesuré avec le 2B : 0 double le premier token (17,8 s au lieu de 8,4 s médians) pour +1 juste sur 24 |
+| 17 | ~~Temps de lecture du prompt `answer.deadline`~~ | **tranché (2026-12-07) : aucun** (0, le contexte seul), temps de lecture annoncé | 5 s, 10 s, 20 s | mesuré avec le 2B : 0 double le premier token (17,8 s au lieu de 8,4 s médians) pour +1 juste sur 24 |
 | 18 | Générateur de l'exemple de config | Qwen3.5-2B | Qwen3.5-0.8B, Claude, Gemini, autres | **le choix appartient à l'utilisateur** ; ses limites (plan multi-sauts) ne se contournent pas dans le code. Mesuré : le 2B dit mieux « pas de réponse » que le 0.8B (6/6 contre 4/6) et cite mieux |
 | 19 | Taille des passages au niveau 0 | contexte ÷ `read.sources` (2 048 tokens ici) | la dériver aussi de la vitesse de lecture | un passage de 2 048 tokens = 49 s de lecture pour le 2B ici |
 | 20 | ~~Bornes du mode avancé `research.*`~~ | **tranché : aucune** (0), parallèle mesuré ; « arrêter et répondre » à la demande | des bornes dans la config ; les changer pendant un run | aller au bout de la question |
@@ -1193,5 +1223,5 @@ config sans toucher au code. Les mesures sont dans les sections des blocs.
 | 25 | ~~Cache de prompt Anthropic~~ | **tranché : aucun** | `cache_control` sur le début fixe | ~1 000 tokens, près du minimum cachable : gain faible pour du code en plus |
 | 26 | ~~Refus de Claude (`stop_reason: refusal`)~~ | **tranché : erreur, avec sa catégorie** ; pas de repli côté serveur (`fallbacks`, en bêta) | — | un échec franc ; changer de modèle reste le choix de l'utilisateur |
 | 27 | ~~Onboarding au premier lancement~~ | **tranché pour l'instant : la doc seule** (README, `bapsearch.example.toml`, `.env.example`) | un assistant dans l'UI : modèles, moteurs mesurés depuis le réseau, URL de contact Wikipedia | à reprendre si la mise en route pose problème |
-| 28 | Changer les bornes du mode avancé pendant un run | non (config, `minutes` côté MCP) | des réglages modifiables depuis la vue du run | le bouton « arrêter et répondre » couvre le besoin principal |
+| 28 | ~~Changer les bornes pendant un run~~ | **tranché (2026-12-07) : non**, le bouton « arrêter et répondre » suffit | des réglages modifiables depuis la vue du run | sans borne par défaut, le seul besoin est d'arrêter |
 | 29 | ~~Arrêt demandé sans passage jugé pertinent~~ | **tranché (2026-12-07) : « pas de réponse »**, avec le passage le plus proche, comme en mode `relevant` | répondre quand même avec les meilleurs passages non jugés | mieux dit que deviné, même quand l'utilisateur arrête |

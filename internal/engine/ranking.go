@@ -224,17 +224,20 @@ func (r *ranker) ref(p passages.Passage, score float64, by rank.Ranker) PassageR
 	return ref
 }
 
-// finish waits for the refining ranker (at most the deadline from now),
-// publishes the final ranking and returns it with its passages.
+// finish waits for the refining ranker (at most the deadline from now, if
+// any, and as long as ctx lasts), publishes the final ranking and returns
+// it with its passages.
 func (r *ranker) finish() (PassagesRanked, []RankedPassage) {
 	r.mu.Lock()
 	r.settled = true
 	r.mu.Unlock()
 	r.signal()
 	if r.refine != nil {
-		timer := time.AfterFunc(r.deadline, r.cancel)
+		if r.deadline > 0 {
+			timer := time.AfterFunc(r.deadline, r.cancel)
+			defer timer.Stop()
+		}
 		<-r.finished
-		timer.Stop()
 	}
 	r.cancel()
 	r.mu.Lock()

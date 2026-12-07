@@ -61,7 +61,7 @@ derived from the context window the model server reports.
 |---|---|
 | `bapsearch serve` | Run the HTTP server (default command). |
 | `bapsearch check` | Probe the configured model servers and report. |
-| `bapsearch search "query"` | Run one search and print its events live, then its timeline. |
+| `bapsearch search "query"` | Run one search and print its events live, then its timeline. The first Ctrl+C stops gathering and keeps what was found (`search`, `ask`, `research`); the second cancels. |
 | `bapsearch ask "question"` | Search, then write a cited answer, streamed (`search -answer`). |
 | `bapsearch research "question"` | Advanced mode: sub-questions searched (again with new words when unanswered), then one cited answer. |
 | `bapsearch timeline <run-id>` | Time each step of a past run from its event journal. |
@@ -96,8 +96,8 @@ All commands take `-config path` (default: `$BAPSEARCH_CONFIG`, else
 | `/mcp` | MCP server (Streamable HTTP): tools `search` (ranked passages of the pages read, with URLs), `read_page` (a page's main content), `find_passages` (a page's passages ranked for a question), `answer` (a cited answer) and `deep_research` (the advanced mode, with progress). Needs `server.mcp_token` from another machine. |
 | `GET /api/runs/{id}/events` | Server-sent events of a run. Resumes after `Last-Event-ID` (or `?after=N`) without loss or duplicates; answers `204` once the run is over and fully delivered. |
 | `POST /api/runs/{id}/cancel` | Cancel a running run (`202`, or `409` if it is not running). |
-| `GET /api/image?url=` | A result's picture, relayed so that the browser contacts no other site. Raster formats only, recognised from the content (no SVG); `400` bad URL, `403` private address, `415` not a picture, `502` the site failed, `504` no answer within `read.deadline`. |
-| `POST /api/runs/{id}/conclude` | Stop gathering and answer with what was found: the advanced mode stops searching and writes its synthesis (`202`, or `409`). Publishes `run.concluding`. |
+| `GET /api/image?url=` | A result's picture, relayed so that the browser contacts no other site. Raster formats only, recognised from the content (no SVG); `400` bad URL, `403` private address, `415` not a picture, `502` the site failed, `504` no answer within `read.deadline` when it is set. |
+| `POST /api/runs/{id}/conclude` | Stop gathering and answer with what was found: a search stops reading and ranking (what was read stays, ranked as far as it went) and goes on to its answer; the advanced mode stops searching and writes its synthesis (`202`, or `409`). Publishes `run.concluding`. |
 
 Every run ends with exactly one of `run.done`, `run.failed` or
 `run.cancelled`. Nothing polls: clients and internal steps are woken by
@@ -112,7 +112,11 @@ final `passages.ranked`. Asked to answer, it goes on with `budget` (the
 sources given to the generator and those left out, and why), then
 `answer.delta` as the answer streams, `answer.citation` as each source is
 first cited, `answer.done` and `coverage.checked`; or `answer.none` when
-the decision model judged no passage relevant.
+the decision model judged no passage relevant. Nothing bounds it in time by
+default (`read.deadline`, `rank.deadline`, `answer.deadline` are optional):
+every page is waited for and every passage refined, until the user asks for
+the answer with what was found (`conclude`); `budget` announces the
+generator's expected reading time.
 
 The advanced mode publishes `plan.subquestions`, then `subquestion.updated`
 as each one is searched and judged, `research.round` after each round and
@@ -138,9 +142,10 @@ claude mcp add --transport http bapsearch http://localhost:8080/mcp
 `search` runs a full search (journaled like any other run: `bapsearch
 timeline <run_id>`) and returns the passages the decision model verified,
 best first, or one per page read without one; `limit` asks for more.
-`answer` and `deep_research` return the answer with its numbered sources;
-`deep_research` takes an optional `minutes` after which it answers from what
-it found (no bound by default).
+`answer` and `deep_research` return the answer with its numbered sources.
+`search`, `answer` and `deep_research` take an optional `minutes` after
+which they stop gathering and return or answer from what was found (no bound
+by default: an MCP client has no button to stop them).
 From another machine, add `--header "Authorization: Bearer <mcp_token>"`.
 
 ## Development
