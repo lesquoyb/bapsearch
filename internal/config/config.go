@@ -62,6 +62,11 @@ type SearchConfig struct {
 	// from `bapsearch eval engines`; 0 keeps an engine's results only after
 	// every other engine's.
 	Weights map[string]float64 `toml:"weights"`
+	// Reformulate is when a search tries other queries the generator
+	// writes: "fallback" (default: only when the question as typed leaves
+	// nothing to answer from — no relevant passage, no page read, no
+	// result) or "off".
+	Reformulate string `toml:"reformulate"`
 }
 
 // ReadConfig is how result pages are read.
@@ -224,10 +229,11 @@ func Defaults() Config {
 			DataDir: "data",
 		},
 		Search: SearchConfig{
-			SearXNGURL: "http://localhost:8888",
-			Engines:    DefaultEngines(),
-			Weights:    DefaultWeights(),
-			Language:   "auto",
+			SearXNGURL:  "http://localhost:8888",
+			Engines:     DefaultEngines(),
+			Weights:     DefaultWeights(),
+			Language:    "auto",
+			Reformulate: "fallback",
 		},
 		// No time bound by default, in either mode: the run goes to the end
 		// of the question, and the user asks it to answer with what it has.
@@ -387,6 +393,11 @@ func (c Config) Validate() error {
 	case "majority", "first", "all":
 	default:
 		problems = append(problems, fmt.Sprintf("read.start %q is not one of majority, first, all", c.Read.Start))
+	}
+	switch c.Search.Reformulate {
+	case "fallback", "off":
+	default:
+		problems = append(problems, fmt.Sprintf("search.reformulate %q is not one of fallback, off", c.Search.Reformulate))
 	}
 	if c.Read.Deadline.Duration < 0 {
 		problems = append(problems, "read.deadline must not be negative (\"0s\": no time bound)")

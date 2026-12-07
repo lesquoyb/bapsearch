@@ -24,6 +24,15 @@
     </ul>
   {/if}
 
+  {#if run.reformulation?.engines?.length}
+    <h4>Moteurs, avec d’autres mots</h4>
+    <ul class="plain small">
+      {#each run.reformulation.engines as e (e.engine)}
+        <li>{e.engine} : {e.results} résultats en {(e.duration_ns / 1e9).toFixed(1)} s{e.error ? ` — ${e.error}` : ''}</li>
+      {/each}
+    </ul>
+  {/if}
+
   {#if run.pagesDone}
     <h4>Pages</h4>
     <p class="small">

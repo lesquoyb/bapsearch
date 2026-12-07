@@ -72,7 +72,7 @@ derived from the context window the model server reports.
 | `bapsearch eval rank` | Compare passage rankers (BM25 variants, rerank, judge, cascades): hit@k, MRR, time. |
 | `bapsearch eval results` | Compare which pages to read (orders of titles and snippets). |
 | `bapsearch eval answer` | Answer the corpus questions per passage mode: correct, refused, time to first token, citations. |
-| `bapsearch eval reformulate` | Search each question as typed and with the generator's 1 to 3 queries: answer pages among those read (raw, reformulated, fused, both read), and the generator's time. |
+| `bapsearch eval reformulate` | Search each question as typed and with the generator's 1 to 3 queries (the simple mode's fallback): answer pages among those read (raw, reformulated, fused, both read), and the generator's time. |
 | `bapsearch export-dataset [-labeled] [-o file]` | Training data for a decision model of your own: one JSON line per passage read for a question (or sub-question), with its ranks, scores, verdict, whether it was given and cited, pages opened, feedback, and the user's label. |
 | `bapsearch health [url]` | Exit 0 if a server answers (container health checks). |
 | `bapsearch version` | Print the version. |
@@ -109,7 +109,13 @@ engine answered) and `results.done`; per page `page.fetched` or
 `page.failed`, `page.extracted` or `page.unreadable`, `passages.ready`;
 `pages.done`; then the passage ranking: `passages.ranked` (BM25, after each
 page), `passages.scored` (the decision model's scores, head first) and a
-final `passages.ranked`. Asked to answer, it goes on with `budget` (the
+final `passages.ranked`. When that leaves nothing to answer from (the
+decision model kept no passage, no page could be read, or every engine
+failed), it searches once more with other words (`search.reformulate =
+"fallback"`, the default; `"off"` never does): `search.reformulating` (why),
+`search.reformulated` (the generator's 1 to 3 queries, or why none), then
+the same events again for pages not read yet, their passages still ranked
+for the question. Asked to answer, it goes on with `budget` (the
 sources given to the generator and those left out, and why), then
 `answer.delta` as the answer streams, `answer.citation` as each source is
 first cited, `answer.done` and `coverage.checked`; or `answer.none` when

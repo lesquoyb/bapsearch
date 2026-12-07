@@ -38,6 +38,9 @@ type app struct {
 	answerer   *agent.Agent
 	researcher *research.Researcher
 	language   string
+	// reformulator writes other queries when a search leaves nothing to
+	// answer from (search.reformulate = "fallback"); nil: off.
+	reformulator engine.Reformulator
 }
 
 // buildApp assembles the search engine, the agent that answers from it and
@@ -97,7 +100,11 @@ func buildApp(cfg config.Config) (*app, error) {
 		Deadline: cfg.Research.Deadline.Duration,
 		Parallel: cfg.Research.Parallel,
 	})
-	return &app{engine: e, fetcher: fetcher, answerer: answerer, researcher: researcher, language: cfg.Search.Language}, nil
+	a := &app{engine: e, fetcher: fetcher, answerer: answerer, researcher: researcher, language: cfg.Search.Language}
+	if cfg.Search.Reformulate == "fallback" {
+		a.reformulator = answerer
+	}
+	return a, nil
 }
 
 // searchStarter starts search runs. Each run gets its own page cache until
@@ -113,7 +120,7 @@ func (a *app) searchStarter(manager *runs.Manager) func(context.Context, engine.
 			// Reading and ranking end when the user asks for an answer with
 			// what was found (runs.Gathering): it is kept and answered from.
 			gathering := runs.Gathering(ctx)
-			found, err := a.engine.Search(gathering, run, in, a.fetcher.NewSession())
+			found, err := a.engine.SearchOrReformulate(gathering, run, in, a.fetcher.NewSession(), a.reformulator)
 			if err != nil && ctx.Err() == nil && errors.Is(context.Cause(gathering), runs.ErrConcluded) {
 				err = nil
 			}
@@ -359,6 +366,18 @@ func (pr *eventPrinter) print(start time.Time, event events.Event) {
 				break
 			}
 			summary += fmt.Sprintf("\n%26s%d. %s — %s", "", i+1, r.Title, r.URL)
+		}
+	case engine.EventReformulating:
+		var p engine.Reformulating
+		json.Unmarshal(event.Data, &p)
+		summary = "the question as typed leaves nothing to answer from (" + p.Reason + "): writing other queries"
+	case engine.EventReformulated:
+		var p engine.Reformulated
+		json.Unmarshal(event.Data, &p)
+		if p.Error != "" {
+			summary = fmt.Sprintf("no other query (%d ms): %s", p.DurationMS, p.Error)
+		} else {
+			summary = fmt.Sprintf("searching %q (%d ms)", p.Queries, p.DurationMS)
 		}
 	case engine.EventPageFetched:
 		var p engine.PageFetched

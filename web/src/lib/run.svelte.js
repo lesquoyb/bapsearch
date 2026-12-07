@@ -7,7 +7,7 @@
 // events to listeners registered for their name.
 export const eventTypes = [
   'run.started', 'run.done', 'run.failed', 'run.cancelled', 'run.concluding',
-  'results.raw', 'results.done',
+  'results.raw', 'results.done', 'search.reformulating', 'search.reformulated',
   'page.fetched', 'page.failed', 'page.extracted', 'page.unreadable',
   'passages.ready', 'passages.failed', 'pages.done',
   'passages.ranked', 'passages.scored', 'rank.failed',
@@ -21,6 +21,19 @@ export const eventTypes = [
 const terminal = new Set(['run.done', 'run.failed', 'run.cancelled']);
 
 export const passageKey = (url, index) => `${index}@${url}`;
+
+// Why the simple mode searched with other words (engine/fallback.go).
+export const reformulationReason = {
+  no_relevant: 'Rien de pertinent avec la question telle quelle',
+  no_passage: 'Aucune page lisible avec la question telle quelle',
+  failed: 'Les moteurs n’ont rien rendu pour la question telle quelle',
+};
+
+// merged keeps first's results, then those of then not in first.
+function merged(first, then) {
+  const seen = new Set(first.map((r) => r.url));
+  return [...first, ...then.filter((r) => !seen.has(r.url))];
+}
 
 export class Run {
   id;
@@ -39,6 +52,10 @@ export class Run {
   pagesDone = $state(null);
   passages = $state({}); // passageKey → passage
   ranking = $state(null); // last passages.ranked
+  // The fallback: {reason, done, queries, error, engines} once the
+  // question as typed left nothing to answer from.
+  reformulation = $state(null);
+  #earlier = []; // results of the search before the fallback
   refined = $state(0); // passages scored by the refining ranker so far
   rankErrors = $state([]);
 
@@ -75,6 +92,7 @@ export class Run {
     if (this.subquestions.length && !this.researchDone) return 'recherche approfondie…';
     if (this.answerDone && this.input.answer && !this.coverage && !this.coverageError) return 'vérification de la réponse…';
     if (this.budget && !this.answerDone) return this.serverStatus || (this.answer ? 'rédaction…' : 'lecture des sources par le modèle…');
+    if (this.reformulation && !this.reformulation.done) return 'écriture d’autres requêtes…';
     if (this.ranking?.final) return this.input.answer ? 'préparation de la réponse…' : 'classement terminé';
     if (this.pagesDone) return 'classement des passages…';
     if (this.resultsDone) {
@@ -90,6 +108,8 @@ export class Run {
   // user can ask it to stop to answer with what it found.
   get gathering() {
     if (this.kind === 'research') return !this.researchDone;
+    if (this.budget || this.none) return false; // the answer has started
+    if (this.reformulation && !this.reformulation.done) return true;
     return !this.ranking?.final;
   }
 
@@ -178,9 +198,26 @@ export class Run {
         this.engines = [...this.engines.filter((e) => e.engine !== d.engine?.engine), d.engine];
         break;
       case 'results.done':
-        this.results = d.results || [];
-        this.engines = d.engines || [];
+        // After the fallback, its results first: the earlier ones gave
+        // nothing to answer from.
+        this.results = merged(d.results || [], this.#earlier);
+        if (this.reformulation?.done) this.reformulation.engines = d.engines || [];
+        else this.engines = d.engines || [];
         this.resultsDone = true;
+        break;
+      case 'search.reformulating':
+        this.reformulation = { reason: d.reason, done: false, queries: [], error: '', engines: [] };
+        break;
+      case 'search.reformulated':
+        this.reformulation = { ...this.reformulation, done: true, queries: d.queries || [], error: d.error || '' };
+        if (!d.error) {
+          // A second search follows. What the first found stays shown
+          // until the second's own events replace it.
+          this.#earlier = this.results;
+          this.resultsDone = false;
+          this.pagesDone = null;
+          if (this.ranking) this.ranking = { ...this.ranking, final: false };
+        }
         break;
       case 'page.fetched':
         this.page(d.url).state = 'fetched';

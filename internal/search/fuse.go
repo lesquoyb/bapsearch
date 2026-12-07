@@ -132,3 +132,43 @@ func Key(raw string) string {
 	}
 	return key
 }
+
+// FuseLists merges the result lists of several queries by reciprocal rank
+// fusion, each list weighing the same, earlier lists first on ties. A
+// result keeps the fields of its first appearance.
+func FuseLists(lists [][]Result) []Result {
+	type entry struct {
+		result Result
+		score  float64
+		first  int
+	}
+	byKey := map[string]*entry{}
+	n := 0
+	for _, list := range lists {
+		for rank, result := range list {
+			key := Key(result.URL)
+			e, ok := byKey[key]
+			if !ok {
+				e = &entry{result: result, first: n}
+				byKey[key] = e
+				n++
+			}
+			e.score += 1 / float64(rrfK+rank+1)
+		}
+	}
+	entries := make([]*entry, 0, len(byKey))
+	for _, e := range byKey {
+		entries = append(entries, e)
+	}
+	sort.Slice(entries, func(a, b int) bool {
+		if entries[a].score != entries[b].score {
+			return entries[a].score > entries[b].score
+		}
+		return entries[a].first < entries[b].first
+	})
+	out := make([]Result, len(entries))
+	for i, e := range entries {
+		out[i] = e.result
+	}
+	return out
+}

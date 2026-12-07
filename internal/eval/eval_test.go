@@ -2,11 +2,8 @@ package eval
 
 import (
 	"reflect"
-	"strings"
 	"testing"
 	"time"
-
-	"github.com/lesquoyb/bapsearch/internal/search"
 )
 
 func TestRepositoryEvalSetIsValid(t *testing.T) {
@@ -59,23 +56,5 @@ func TestStageRefinesHeadOnly(t *testing.T) {
 	}
 	if order, _ := stage(cheap, scores, costs, 10); !reflect.DeepEqual(order, []int{0, 3, 2, 1}) {
 		t.Fatalf("head larger than the list: order = %v", order)
-	}
-}
-
-func TestFuseLists(t *testing.T) {
-	r := func(urls ...string) []search.Result {
-		var out []search.Result
-		for _, u := range urls {
-			out = append(out, search.Result{URL: u})
-		}
-		return out
-	}
-	got := top(fuseLists([][]search.Result{r("https://a/", "https://b/", "https://c/"), r("https://c/", "https://d/")}), 10)
-	want := []string{"https://c/", "https://a/", "https://b/", "https://d/"}
-	if strings.Join(got, " ") != strings.Join(want, " ") {
-		t.Fatalf("fused %v, want %v (c is in both lists, then the first list's order)", got, want)
-	}
-	if got := top(fuseLists(nil), 3); len(got) != 0 {
-		t.Fatalf("no list: %v", got)
 	}
 }

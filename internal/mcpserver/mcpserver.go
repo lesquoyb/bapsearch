@@ -141,14 +141,20 @@ func (t tools) search(ctx context.Context, _ *mcp.CallToolRequest, in SearchInpu
 	defer t.concludeAfter(runID, in.Minutes)()
 	out := SearchOutput{RunID: runID}
 	byKey := map[string]passages.Passage{}
+	// The simple mode's fallback searches a second time with other words
+	// (engine.EventReformulated): each search's results and final ranking
+	// count, the latest first (the earlier ones were not worth answering
+	// from).
 	var results []search.Result
-	var final *engine.PassagesRanked
+	var finals []engine.PassagesRanked
+	searches := 0
 	err = t.follow(ctx, nil, runID, func(event events.Event) {
 		switch event.Type {
 		case engine.EventResultsDone:
 			var p engine.ResultsDone
 			if json.Unmarshal(event.Data, &p) == nil {
-				results = p.Results
+				searches++
+				results = mergeResults(p.Results, results)
 			}
 		case engine.EventPageFetched:
 			out.PagesRead++
@@ -167,7 +173,7 @@ func (t tools) search(ctx context.Context, _ *mcp.CallToolRequest, in SearchInpu
 		case engine.EventPassagesRanked:
 			var p engine.PassagesRanked
 			if json.Unmarshal(event.Data, &p) == nil && p.Final {
-				final = &p
+				finals = append([]engine.PassagesRanked{p}, finals...)
 			}
 		}
 	})
@@ -175,13 +181,19 @@ func (t tools) search(ctx context.Context, _ *mcp.CallToolRequest, in SearchInpu
 		return nil, out, err
 	}
 	for i, r := range results {
-		if i == t.d.Sources {
+		if i == t.d.Sources*max(searches, 1) {
 			break
 		}
 		out.Results = append(out.Results, Result{Title: r.Title, URL: r.URL, Snippet: r.Snippet, Engines: r.Engines})
 	}
-	if final == nil {
+	if len(finals) == 0 {
 		return nil, out, nil
+	}
+	final := &engine.PassagesRanked{Final: true}
+	for _, ranked := range finals {
+		final.Ranking = append(final.Ranking, ranked.Ranking...)
+		final.Refined += ranked.Refined
+		final.Unrefined += ranked.Unrefined
 	}
 	limit := in.Limit
 	if limit <= 0 {
@@ -203,6 +215,22 @@ func (t tools) search(ctx context.Context, _ *mcp.CallToolRequest, in SearchInpu
 }
 
 func key(url string, index int) string { return fmt.Sprintf("%s#%d", url, index) }
+
+// mergeResults keeps first's results, then those of then not in first.
+func mergeResults(first, then []search.Result) []search.Result {
+	out := append([]search.Result{}, first...)
+	seen := map[string]bool{}
+	for _, r := range first {
+		seen[search.Key(r.URL)] = true
+	}
+	for _, r := range then {
+		if k := search.Key(r.URL); !seen[k] {
+			seen[k] = true
+			out = append(out, r)
+		}
+	}
+	return out
+}
 
 type ReadPageInput struct {
 	URL      string `json:"url" jsonschema:"the page to read (http or https)"`
@@ -325,6 +353,15 @@ func progressMessage(event events.Event) string {
 		return "search results in, reading the top pages"
 	case engine.EventPagesDone:
 		return "pages read, ranking passages"
+	case engine.EventReformulating:
+		return "nothing to answer from with the question as typed, writing other queries"
+	case engine.EventReformulated:
+		var p engine.Reformulated
+		json.Unmarshal(event.Data, &p)
+		if p.Error != "" {
+			return "no other query: " + p.Error
+		}
+		return fmt.Sprintf("searching %q", p.Queries)
 	case agent.EventBudget:
 		return "the model is reading the sources"
 	case agent.EventAnswerDone:

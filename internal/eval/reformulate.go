@@ -13,18 +13,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lesquoyb/bapsearch/internal/agent"
 	"github.com/lesquoyb/bapsearch/internal/extract"
 	"github.com/lesquoyb/bapsearch/internal/fetch"
 	"github.com/lesquoyb/bapsearch/internal/llm"
 	"github.com/lesquoyb/bapsearch/internal/search"
 )
-
-// ReformulatePrompt asks the generator for the need and search queries of
-// a question (docs/refonte.md § 6), the reformulation measured here before
-// it goes on the simple mode's path.
-const ReformulatePrompt = `You prepare a web search for the user's question. Say in one sentence what the user needs to know, in the language of the question. Then give 1 to 3 web search queries, in the language of the question: the few words a search engine needs to find pages that answer it, each worded differently. Give the language of the question as a code such as fr or en.`
-
-var reformulateSchema = json.RawMessage(`{"type":"object","properties":{"need":{"type":"string"},"queries":{"type":"array","minItems":1,"maxItems":3,"items":{"type":"string"}},"language":{"type":"string"}},"required":["need","queries","language"],"additionalProperties":false}`)
 
 // Reformulation variants: which result list the pages read come from.
 const (
@@ -59,7 +53,6 @@ type ReformulateSetup struct {
 type ReformulationRow struct {
 	Question string   `json:"question"`
 	Kind     string   `json:"kind"`
-	Need     string   `json:"need,omitempty"`
 	Queries  []string `json:"queries,omitempty"`
 	// GenerateMS is the reformulation (generator) time, RawMS the raw
 	// search's, QueriesMS the longest of the reformulated queries' searches
@@ -84,7 +77,8 @@ type ReformulationStudy struct {
 }
 
 // MeasureReformulation searches each question as typed and with the
-// generator's queries (the raw search while the generator writes), reads the
+// generator's queries (agent.Reformulate, the simple mode's fallback; the
+// raw search while the generator writes), reads the
 // first Sources pages of each variant and counts those holding the expected
 // answer. Rows are appended to dir/reformulation.jsonl as they come.
 func MeasureReformulation(ctx context.Context, setup ReformulateSetup, questions []Question, dir string, progress io.Writer) (*ReformulationStudy, error) {
@@ -150,31 +144,13 @@ func measureOne(ctx context.Context, setup ReformulateSetup, q Question) Reformu
 		row.RawMS = took.Milliseconds()
 	}()
 	start := time.Now()
-	result, err := setup.Generator.Stream(ctx, llm.ChatRequest{
-		Messages:   []llm.Message{{Role: "system", Content: ReformulatePrompt}, {Role: "user", Content: q.Question}},
-		JSONSchema: reformulateSchema,
-	}, nil)
+	queries, err := agent.Reformulate(ctx, setup.Generator, q.Question)
 	row.GenerateMS = time.Since(start).Milliseconds()
 	var lists [][]search.Result
 	if err != nil {
 		row.Error = "reformulation: " + err.Error()
 	} else {
-		var out struct {
-			Need    string   `json:"need"`
-			Queries []string `json:"queries"`
-		}
-		if err := json.Unmarshal([]byte(result.Content), &out); err != nil {
-			row.Error = "reformulation is not the JSON asked for: " + err.Error()
-		}
-		row.Need = strings.TrimSpace(out.Need)
-		seen := map[string]bool{}
-		for _, text := range out.Queries {
-			text = strings.TrimSpace(text)
-			if text != "" && !seen[strings.ToLower(text)] {
-				seen[strings.ToLower(text)] = true
-				row.Queries = append(row.Queries, text)
-			}
-		}
+		row.Queries = queries
 		for _, text := range row.Queries {
 			results, took, err := query(text)
 			lists = append(lists, results)
@@ -192,8 +168,8 @@ func measureOne(ctx context.Context, setup ReformulateSetup, q Question) Reformu
 	}
 
 	row.URLs[VariantRaw] = top(raw, setup.Sources)
-	row.URLs[VariantReformulated] = top(fuseLists(lists), setup.Sources)
-	row.URLs[VariantBoth] = top(fuseLists(append([][]search.Result{raw}, lists...)), setup.Sources)
+	row.URLs[VariantReformulated] = top(search.FuseLists(lists), setup.Sources)
+	row.URLs[VariantBoth] = top(search.FuseLists(append([][]search.Result{raw}, lists...)), setup.Sources)
 	row.URLs[VariantUnion] = append([]string{}, row.URLs[VariantRaw]...)
 	inRaw := map[string]bool{}
 	for _, url := range row.URLs[VariantRaw] {
@@ -254,45 +230,6 @@ func measureOne(ctx context.Context, setup ReformulateSetup, q Question) Reformu
 		}
 	}
 	return row
-}
-
-// fuseLists merges result lists by reciprocal rank fusion, earlier lists
-// first on ties.
-func fuseLists(lists [][]search.Result) []search.Result {
-	type entry struct {
-		result search.Result
-		score  float64
-		first  int
-	}
-	byKey := map[string]*entry{}
-	n := 0
-	for _, list := range lists {
-		for rank, result := range list {
-			key := search.Key(result.URL)
-			e, ok := byKey[key]
-			if !ok {
-				e = &entry{result: result, first: n}
-				byKey[key] = e
-				n++
-			}
-			e.score += 1 / float64(60+rank+1)
-		}
-	}
-	entries := make([]*entry, 0, len(byKey))
-	for _, e := range byKey {
-		entries = append(entries, e)
-	}
-	sort.Slice(entries, func(a, b int) bool {
-		if entries[a].score != entries[b].score {
-			return entries[a].score > entries[b].score
-		}
-		return entries[a].first < entries[b].first
-	})
-	out := make([]search.Result, len(entries))
-	for i, e := range entries {
-		out[i] = e.result
-	}
-	return out
 }
 
 func top(results []search.Result, n int) []string {

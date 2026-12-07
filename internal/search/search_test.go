@@ -198,3 +198,23 @@ func TestWeightedFusion(t *testing.T) {
 		}
 	}
 }
+
+func TestFuseLists(t *testing.T) {
+	r := func(urls ...string) []Result {
+		var out []Result
+		for _, u := range urls {
+			out = append(out, Result{URL: u})
+		}
+		return out
+	}
+	var got []string
+	for _, result := range FuseLists([][]Result{r("https://a/", "https://b/", "https://c/"), r("https://c/", "https://d/")}) {
+		got = append(got, result.URL)
+	}
+	if want := "https://c/ https://a/ https://b/ https://d/"; strings.Join(got, " ") != want {
+		t.Fatalf("fused %v, want %s (c is in both lists, then the first list's order)", got, want)
+	}
+	if len(FuseLists(nil)) != 0 {
+		t.Fatal("no list, no result")
+	}
+}

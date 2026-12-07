@@ -99,6 +99,13 @@ type SearchInput struct {
 	// Answer asks for a cited answer once the passages are ranked (the
 	// agent's part of the run; the engine itself ignores it).
 	Answer bool `json:"answer,omitempty"`
+	// Queries, when set, are searched instead of Query, one after the
+	// other (engines limit bursts), and their results fused; Query stays
+	// the question. Skip holds the pages already read (search.Key): they
+	// are not read again, and the sources read are new ones. The simple
+	// mode's fallback sets both (SearchOrReformulate).
+	Queries []string        `json:"-"`
+	Skip    map[string]bool `json:"-"`
 }
 
 // Found is what a search found: the fused results and every passage read,
@@ -112,6 +119,8 @@ type Found struct {
 	// holds them: the advanced mode keeps the best passage of each
 	// sub-question. 0: the best passage alone, as for any search.
 	Keep int
+	// Read holds the pages the search started reading (search.Key).
+	Read map[string]bool
 }
 
 // Event payloads.
@@ -193,18 +202,24 @@ func (e *Engine) Search(ctx context.Context, run Emitter, in SearchInput, sessio
 	ranking := newRanker(ctx, e.rankConfig(), need, run)
 	defer ranking.cancel()
 	r := &reader{engine: e, run: run, session: session, language: fetchLanguage(in.Language), budget: budget,
-		ranking: ranking, started: map[string]bool{}}
+		ranking: ranking, started: map[string]bool{}, skip: in.Skip}
 	defer r.stopFetching()
 
-	gate := newStartGate(e.cfg.ReadStart, e.cfg.Engines, e.cfg.EngineWeights)
-	outcome, err := e.search.Search(ctx, search.Query{Text: in.Query, Language: in.Language}, func(u search.Update) {
-		run.Emit(EventResultsRaw, ResultsRaw{Engine: u.Engine, Results: u.Results})
-		if gate.answer(u.Engine) {
-			r.readTop(ctx, u.Results, sources)
-		}
-	})
+	var outcome search.Outcome
+	var err error
+	if len(in.Queries) > 0 {
+		outcome, err = e.searchQueries(ctx, in)
+	} else {
+		gate := newStartGate(e.cfg.ReadStart, e.cfg.Engines, e.cfg.EngineWeights)
+		outcome, err = e.search.Search(ctx, search.Query{Text: in.Query, Language: in.Language}, func(u search.Update) {
+			run.Emit(EventResultsRaw, ResultsRaw{Engine: u.Engine, Results: u.Results})
+			if gate.answer(u.Engine) {
+				r.readTop(ctx, u.Results, sources)
+			}
+		})
+	}
 	run.Emit(EventResultsDone, ResultsDone{Engines: outcome.Engines, Results: outcome.Results})
-	found := Found{Results: outcome.Results}
+	found := Found{Results: outcome.Results, Read: r.started}
 	if err != nil && ctx.Err() == nil {
 		return found, err
 	}
@@ -217,6 +232,51 @@ func (e *Engine) Search(ctx context.Context, run Emitter, in SearchInput, sessio
 	run.Emit(EventPagesDone, r.summary())
 	found.Ranked, found.Passages = ranking.finish()
 	return found, ctx.Err()
+}
+
+// searchQueries searches each of in.Queries in turn and fuses their
+// results, earlier queries first on ties; an engine's report adds up its
+// results over the queries. It fails only when no query got results.
+func (e *Engine) searchQueries(ctx context.Context, in SearchInput) (search.Outcome, error) {
+	var lists [][]search.Result
+	var errs []error
+	reports := map[string]*search.EngineReport{}
+	var out search.Outcome
+	for _, query := range in.Queries {
+		outcome, err := e.search.Search(ctx, search.Query{Text: query, Language: in.Language}, nil)
+		if ctx.Err() != nil {
+			break
+		}
+		for _, report := range outcome.Engines {
+			if sum, ok := reports[report.Engine]; ok {
+				sum.Results += report.Results
+				sum.Duration += report.Duration
+				if report.OK() {
+					sum.Error = ""
+				}
+				continue
+			}
+			copied := report
+			reports[report.Engine] = &copied
+			out.Engines = append(out.Engines, copied)
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%q: %w", query, err))
+			continue
+		}
+		lists = append(lists, outcome.Results)
+	}
+	for i, report := range out.Engines {
+		out.Engines[i] = *reports[report.Engine]
+	}
+	out.Results = search.FuseLists(lists)
+	switch {
+	case len(lists) > 0:
+		return out, nil
+	case ctx.Err() != nil:
+		return out, ctx.Err()
+	}
+	return out, errors.Join(errs...)
 }
 
 // budgetResult is the passage budget, computed once per search in the
@@ -253,6 +313,7 @@ type reader struct {
 
 	mu          sync.Mutex
 	started     map[string]bool
+	skip        map[string]bool // read by an earlier search of the run
 	fetchCtx    context.Context
 	cancelFetch func()
 	wg          sync.WaitGroup
@@ -272,11 +333,16 @@ func (r *reader) readTop(ctx context.Context, results []search.Result, sources i
 			r.fetchCtx, r.cancelFetch = context.WithCancel(ctx)
 		}
 	}
+	read := 0
 	for rank, result := range results {
-		if rank >= sources {
+		key := search.Key(result.URL)
+		if r.skip[key] {
+			continue
+		}
+		if read >= sources {
 			break
 		}
-		key := search.Key(result.URL)
+		read++
 		if r.started[key] {
 			continue
 		}

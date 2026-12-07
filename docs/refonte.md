@@ -116,10 +116,10 @@ Aujourd'hui : 3 rôles (réponse, embeddings, réécriture). Cible :
 Chaque étape publie ses événements dès qu'elle a quelque chose ; rien n'attend
 la fin d'une autre étape sans nécessité.
 
-1. **Requête reçue** → en parallèle :
-   - recherche SearXNG avec la requête brute ;
-   - reformulation structurée par le LLM (JSON : besoin en une phrase, 1–3
-     requêtes, langue). Elle n'est **jamais** sur le chemin des premiers résultats.
+1. **Requête reçue** → recherche SearXNG avec la requête brute. La
+   reformulation par le LLM (1–3 autres requêtes) n'est faite **qu'en
+   repli**, quand cette recherche ne laisse rien pour répondre (mesuré au
+   bloc 4, n° 15) : jamais sur le chemin des premiers résultats.
 2. **Résultats bruts affichés** dès la réponse de SearXNG.
 3. **Réordonnancement** : scoring titre + extrait contre le besoin (ou la
    requête brute si la reformulation n'est pas encore là) → événement `reorder`.
@@ -923,9 +923,8 @@ Ce que ça dit :
   questions du 0.8B ont tourné pendant la suite de tests Go (temps un peu
   gonflés). Ni l'un ni l'autre ne change les conclusions.
 
-Pas encore fait : la **reformulation** de la requête (§ 6), à mesurer avant
-de la mettre sur le chemin (sur CPU, elle occupe le générateur pendant que
-le reranker travaille). L'outil MCP `answer` est venu au bloc 6.
+La **reformulation** de la requête (§ 6) est venue après mesure, en repli
+(plus bas). L'outil MCP `answer` est venu au bloc 6.
 
 **Après décision (2026-12-07), mode simple sans borne de temps** : comme le
 mode avancé, la recherche simple va au bout par défaut — `read.deadline`,
@@ -1001,6 +1000,36 @@ témoin, autant de pages brutes que cette dernière en lit.
   cela coûte les « comment faire » français (14 pages réponse → 1).
 - Le décompte par mots-clés de la réponse attendue reste une approximation
   de « page utile ».
+
+**Après décision (2026-12-07), reformulation en repli** (`search.reformulate
+= "fallback"`, défaut ; `"off"` jamais) : la recherche simple part toujours
+avec la question telle que tapée, sans attendre le générateur. Seulement
+quand elle ne laisse **rien pour répondre** — le modèle de décision a jugé
+des passages et n'en garde aucun (`no_relevant`), aucune page n'a pu être
+lue (`no_passage`), ou tous les moteurs ont échoué (`failed`) — le
+générateur écrit 1 à 3 autres requêtes (`agent.Reformulate`, que
+`eval reformulate` mesure désormais aussi), cherchées l'une après l'autre
+(les moteurs limitent les rafales) et fusionnées par rang réciproque. Une
+seconde recherche lit alors `read.sources` pages **pas encore lues** et
+classe leurs passages **contre la question**, pas contre les nouveaux mots.
+Ses passages et ses résultats passent devant ceux de la première. Événements `search.reformulating` (la raison) puis
+`search.reformulated` (les requêtes, ou pourquoi aucune) ; l'UI dit
+« Rien de pertinent avec la question telle quelle : nouvelle recherche avec
+« … » », la CLI et l'outil MCP `search` les reprennent. Sans modèle de
+décision, rien ne dit que les passages sont hors sujet : pas de repli. Un
+arrêt demandé (« arrêter et répondre ») ne relance rien. Coût : un appel au
+générateur (~7 s sur CPU avec le 2B) et 1 à 3 recherches, seulement quand
+la première n'a rien donné.
+
+Vérifié en vrai (2B et reranker Q4_K_M sur CPU, google cse toujours
+suspendu) : « quelle est la capitale de l'australie » en français — mwmbl et
+fynd rendent des hôtels à Rabat et des îles grecques, les 30 passages sont
+tous rejetés (meilleur score -2,35) ; repli à 19,9 s, trois requêtes
+écrites en 8,4 s (en anglais malgré la consigne : limite du 2B), 174
+résultats fusionnés, 8 pages nouvelles lues, meilleur passage worldatlas
+« What is the capital of Australia » (5,45) puis Wikipedia ; fin à 96 s.
+L'UI rejouée depuis l'historique montre la phrase de repli et les résultats
+de la seconde recherche en tête.
 
 ### Bloc 5 — interface web, historique, feedback : fait (commit `ce0029a`)
 
@@ -1236,8 +1265,9 @@ refusée par son site, cachée), 403 sur 127.0.0.1, localhost et
 
 ### À trancher — récapitulatif des choix ouverts
 
-Tous implémentés, avec un défaut provisoire ; chacun se change dans la
-config sans toucher au code. Les mesures sont dans les sections des blocs.
+Tous tranchés au 2026-12-07 (le n° 18 reste par nature le choix de
+l'utilisateur) ; chacun se change dans la config sans toucher au code. Les
+mesures sont dans les sections des blocs.
 
 | # | Choix | Défaut actuel | Alternatives | Ce qui joue |
 |---|---|---|---|---|
@@ -1253,16 +1283,16 @@ config sans toucher au code. Les mesures sont dans les sections des blocs.
 | 10 | ~~Affinage par le juge (`rank.refine = "judge"`)~~ | **figé : jamais par défaut** | le proposer sans reranker | sur CPU 5 à 10× plus lent que le reranker et moins bon : BM25 seul vaut mieux |
 | 11 | ~~Seuil de décision du reranker~~ | **figé : logit ≥ 0** (llama.cpp) | 0,5 pour un serveur qui renvoie des probabilités | seul llama.cpp vérifié |
 | 12 | ~~Passages de la réponse `answer.passages`~~ | **figé : relevant** | unrejected, all | mesuré : `all` +2 fausses, dit deux fois moins « pas de réponse », +1 juste |
-| 13 | Réserve pour la réponse | part d'une page (contexte ÷ `read.sources`) | — | réponses longues coupées (`finish length`) si trop petite |
-| 14 | Vérification de couverture `answer.coverage` | generator | off | un appel court de plus après la réponse |
-| 15 | Reformulation de la requête (mode simple) | absente | toujours ; seulement quand la recherche brute ne donne rien de pertinent ; laissée au mode avancé | **mesuré (2026-12-07, bloc 4)** : rien à pages égales quand google cse répond, +23 % de pages réponse quand il est suspendu ; ~7 s de générateur sur CPU et jusqu'à 4× plus de recherches, qui font suspendre google cse |
-| 16 | Limites par défaut du MCP | passages affinés, sinon un par page lue | — | taille de ce que reçoit le client MCP |
+| 13 | ~~Réserve pour la réponse~~ | **figé (2026-12-07) : la part d'une page** (contexte ÷ `read.sources`) | — | réponses longues coupées (`finish length`) si trop petite |
+| 14 | ~~Vérification de couverture `answer.coverage`~~ | **tranché (2026-12-07) : gardée** (generator) | off | un appel court de plus après la réponse |
+| 15 | ~~Reformulation de la requête (mode simple)~~ | **tranché (2026-12-07) : en repli** (`search.reformulate = "fallback"`) : seulement quand la recherche brute ne laisse rien pour répondre, puis une seconde lecture de pages nouvelles | toujours ; jamais (`"off"`) ; laissée au mode avancé | **mesuré (bloc 4)** : rien à pages égales quand google cse répond, +23 % de pages réponse quand il est suspendu ; ~7 s de générateur sur CPU et jusqu'à 4× plus de recherches, qui font suspendre google cse |
+| 16 | ~~Limites par défaut du MCP~~ | **figé (2026-12-07) : passages affinés, sinon un par page lue** | — | taille de ce que reçoit le client MCP |
 | 17 | ~~Temps de lecture du prompt `answer.deadline`~~ | **tranché (2026-12-07) : aucun** (0, le contexte seul), temps de lecture annoncé | 5 s, 10 s, 20 s | mesuré avec le 2B : 0 double le premier token (17,8 s au lieu de 8,4 s médians) pour +1 juste sur 24 |
 | 18 | Générateur de l'exemple de config | Qwen3.5-2B | Qwen3.5-0.8B, Claude, Gemini, autres | **le choix appartient à l'utilisateur** ; ses limites (plan multi-sauts) ne se contournent pas dans le code. Mesuré : le 2B dit mieux « pas de réponse » que le 0.8B (6/6 contre 4/6) et cite mieux |
-| 19 | Taille des passages au niveau 0 | contexte ÷ `read.sources` (2 048 tokens ici) | la dériver aussi de la vitesse de lecture | un passage de 2 048 tokens = 49 s de lecture pour le 2B ici |
+| 19 | ~~Taille des passages au niveau 0~~ | **figé (2026-12-07) : contexte ÷ `read.sources`** (2 048 tokens ici) | la dériver aussi de la vitesse de lecture | un passage de 2 048 tokens = 49 s de lecture pour le 2B ici |
 | 20 | ~~Bornes du mode avancé `research.*`~~ | **tranché : aucune** (0), parallèle mesuré ; « arrêter et répondre » à la demande | des bornes dans la config ; les changer pendant un run | aller au bout de la question |
 | 21 | ~~Images des résultats~~ | **tranché (2026-12-07) : relayées par bapsearch** (`GET /api/image`, formats matriciels seulement), UI en `img-src 'self' data:` | pas d'images | les sites ne voient plus l'adresse du lecteur ; le fetcher refuse désormais les adresses privées (`read.allow_private`) |
-| 22 | Proxy d'authentification d'exemple | Caddy + Authelia | Authentik, oauth2-proxy, Tailscale seul | tout proxy qui pose un en-tête d'utilisateur convient ; un seul documenté en détail |
+| 22 | ~~Proxy d'authentification d'exemple~~ | **tranché (2026-12-07) : Caddy + Authelia** | Authentik, oauth2-proxy, Tailscale seul | tout proxy qui pose un en-tête d'utilisateur convient ; un seul documenté en détail |
 | 23 | ~~Adaptateur Anthropic~~ | **tranché (2026-12-07) : SDK Go officiel gardé** | HTTP direct (~250 lignes) | suit l'API (version, connexion `ant`, reprises) contre +6,6 Mo et le SDK MCP imposé en v1.3 |
 | 24 | ~~Effort de Claude~~ | **tranché : celui du modèle**, réglable par l'utilisateur (`extra_body = { output_config = { effort = "low" } }`) | — | le modèle et ses réglages sont le choix de l'utilisateur |
 | 25 | ~~Cache de prompt Anthropic~~ | **tranché : aucun** | `cache_control` sur le début fixe | ~1 000 tokens, près du minimum cachable : gain faible pour du code en plus |

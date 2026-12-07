@@ -33,6 +33,14 @@ engines = ["google cse", "mwmbl", "fynd", "bing"]   # measured; varies by networ
 # "wikidata" (they ask for a contact URL: SEARXNG_CONTACT_URL for SearXNG).
 language = "auto"
 
+# When the question as typed leaves nothing to answer from (no passage the
+# decision model judged relevant, no page read, no result), the generator
+# writes 1 to 3 other queries and they are searched once, reading only new
+# pages. Measured: it helps when the strong engines answer badly (+23%
+# answer pages), not otherwise; it costs a generator call and more
+# searches. "off" never does.
+reformulate = "fallback"
+
 # Engines that often return off-topic pages are heard half as much in the
 # fusion (unlisted engines weigh 1). Measured: with 4 pages read, pages
 # holding the answer went from 41 to 65 on the evaluation corpus.

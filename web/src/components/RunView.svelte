@@ -1,6 +1,6 @@
 <script>
   import { onDestroy } from 'svelte';
-  import { Run, cancelRun, concludeRun, getFeedback, sendFeedback, startResearch } from '../lib/run.svelte.js';
+  import { Run, cancelRun, concludeRun, getFeedback, reformulationReason, sendFeedback, startResearch } from '../lib/run.svelte.js';
   import Answer from './Answer.svelte';
   import Results from './Results.svelte';
   import Details from './Details.svelte';
@@ -94,6 +94,20 @@
     {/if}
     {#if run.error}<span class="error">{run.error}</span>{/if}
   </div>
+
+  {#if run.reformulation}
+    {@const r = run.reformulation}
+    <p class="muted small">
+      {reformulationReason[r.reason] || r.reason} :
+      {#if !r.done}
+        écriture d’autres requêtes…
+      {:else if r.error}
+        pas d’autres requêtes ({r.error}).
+      {:else}
+        nouvelle recherche avec {r.queries.map((q) => `« ${q} »`).join(', ')}.
+      {/if}
+    </p>
+  {/if}
 
   {#if run.kind === 'research'}
     <Research {run} />
