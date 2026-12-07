@@ -1077,7 +1077,8 @@ lancer la pile complète avec les modèles.
 
 - **Images** : l'image d'une page (og:image…) est résolue par rapport à
   l'URL de la page, http(s) seulement ; l'UI les montre en carrousel au-dessus
-  des résultats (À trancher n° 21 : elles viennent directement des sites).
+  des résultats, relayées par bapsearch depuis le 2026-12-07 (n° 21, plus
+  bas).
 - **`bapsearch export-dataset [-labeled] [-o fichier]`** : une ligne JSON par
   (besoin, passage) lu — question, besoin (la sous-question en mode avancé),
   texte, tokens, rang et classeur, scores par classeur, décision, numéro de
@@ -1090,6 +1091,33 @@ Validé sur les données réelles : 4 runs, 569 passages, 1 labellisé (utile),
 8 donnés au générateur, 1 cité ; le passage labellisé porte son score de
 rerank (8,30), « pertinent », source 1, cité, feedback +1 sur la réponse,
 couverture « yes ».
+
+**Après décision (2026-12-07), images relayées** : `GET /api/image?url=`
+télécharge l'image pour le navigateur, qui ne contacte plus aucun autre site
+(les sites ne voient plus l'adresse du lecteur) ; la politique de l'UI passe
+à `img-src 'self' data:`. Le type est reconnu sur le contenu, pas sur
+l'en-tête, et seuls les formats matriciels passent (png, jpeg, gif, webp,
+bmp, ico, avif : **pas de SVG**, qui porte des scripts) ; la réponse porte
+`nosniff`, `default-src 'none'; sandbox` et un cache privé d'un jour.
+L'attente de la réponse et de ses premiers octets est bornée par
+`read.deadline` (504 au-delà) ; le reste arrive en flux, sans limite de
+taille, comme une image chargée par le navigateur.
+
+Ce relais aurait permis au navigateur de faire atteindre à bapsearch les
+services d'à côté (Authelia, llama.cpp, l'adresse de métadonnées d'un
+cloud), ce que `read_page` en MCP pouvait déjà : **le fetcher refuse
+désormais la machine elle-même et les réseaux privés** (boucle locale,
+10/8, 172.16/12, 192.168/16, fc00::/7, lien local dont 169.254.169.254,
+100.64/10, adresses réservées ; IPv4 dans IPv6 compris), vérifiés sur
+l'adresse réellement connectée, après DNS (un nom public qui résout vers une
+adresse privée est refusé aussi), et sur l'URL et chaque redirection.
+Échec `private` (403 pour une image). Le proxy HTTP de l'environnement est
+contacté quelle que soit son adresse (le choisir est la décision de
+l'exploitant ; les noms sont alors les siens à résoudre).
+`read.allow_private = true` lève le garde-fou, pour lire un intranet.
+Vérifié en vrai : 21 images sur 22 relayées sur « tour eiffel » (la 22e
+refusée par son site, cachée), 403 sur 127.0.0.1, localhost et
+169.254.169.254, 415 sur un SVG, 400 sur `javascript:`.
 
 ### Bloc 9 — Claude et Gemini comme générateur : livré (testé contre de faux serveurs)
 
@@ -1158,12 +1186,12 @@ config sans toucher au code. Les mesures sont dans les sections des blocs.
 | 18 | Générateur de l'exemple de config | Qwen3.5-2B | Qwen3.5-0.8B, Claude, Gemini, autres | **le choix appartient à l'utilisateur** ; ses limites (plan multi-sauts) ne se contournent pas dans le code. Mesuré : le 2B dit mieux « pas de réponse » que le 0.8B (6/6 contre 4/6) et cite mieux |
 | 19 | Taille des passages au niveau 0 | contexte ÷ `read.sources` (2 048 tokens ici) | la dériver aussi de la vitesse de lecture | un passage de 2 048 tokens = 49 s de lecture pour le 2B ici |
 | 20 | ~~Bornes du mode avancé `research.*`~~ | **tranché : aucune** (0), parallèle mesuré ; « arrêter et répondre » à la demande | des bornes dans la config ; les changer pendant un run | aller au bout de la question |
-| 21 | Images des résultats | chargées par le navigateur depuis les sites | relayées par bapsearch, pas d'images | les sites voient l'IP du lecteur (pas le referrer : `no-referrer`) |
+| 21 | ~~Images des résultats~~ | **tranché (2026-12-07) : relayées par bapsearch** (`GET /api/image`, formats matriciels seulement), UI en `img-src 'self' data:` | pas d'images | les sites ne voient plus l'adresse du lecteur ; le fetcher refuse désormais les adresses privées (`read.allow_private`) |
 | 22 | Proxy d'authentification d'exemple | Caddy + Authelia | Authentik, oauth2-proxy, Tailscale seul | tout proxy qui pose un en-tête d'utilisateur convient ; un seul documenté en détail |
-| 23 | Adaptateur Anthropic | SDK Go officiel | HTTP direct (~250 lignes) | suit l'API (version, connexion `ant`, reprises) contre +6,6 Mo et le SDK MCP imposé en v1.3 |
-| 24 | Effort de Claude | celui du modèle (medium pour Opus 5.5) | `low` par `extra_body` | latence et coût contre qualité ; non mesuré |
-| 25 | Cache de prompt Anthropic sur le début fixe (consignes + exemples) | absent | `cache_control` sur ce début | ~1 000 tokens, près du minimum cachable : gain faible pour du code en plus |
-| 26 | Refus de Claude (`stop_reason: refusal`) | erreur, avec sa catégorie | repli côté serveur (`fallbacks`, en bêta) | une réponse d'un autre modèle contre un échec franc |
-| 27 | Onboarding au premier lancement | absent (config et doc) | un assistant dans l'UI : modèles, moteurs mesurés depuis le réseau, URL de contact Wikipedia | mise en route sans lire la doc, contre du code d'UI en plus |
+| 23 | ~~Adaptateur Anthropic~~ | **tranché (2026-12-07) : SDK Go officiel gardé** | HTTP direct (~250 lignes) | suit l'API (version, connexion `ant`, reprises) contre +6,6 Mo et le SDK MCP imposé en v1.3 |
+| 24 | ~~Effort de Claude~~ | **tranché : celui du modèle**, réglable par l'utilisateur (`extra_body = { output_config = { effort = "low" } }`) | — | le modèle et ses réglages sont le choix de l'utilisateur |
+| 25 | ~~Cache de prompt Anthropic~~ | **tranché : aucun** | `cache_control` sur le début fixe | ~1 000 tokens, près du minimum cachable : gain faible pour du code en plus |
+| 26 | ~~Refus de Claude (`stop_reason: refusal`)~~ | **tranché : erreur, avec sa catégorie** ; pas de repli côté serveur (`fallbacks`, en bêta) | — | un échec franc ; changer de modèle reste le choix de l'utilisateur |
+| 27 | ~~Onboarding au premier lancement~~ | **tranché pour l'instant : la doc seule** (README, `bapsearch.example.toml`, `.env.example`) | un assistant dans l'UI : modèles, moteurs mesurés depuis le réseau, URL de contact Wikipedia | à reprendre si la mise en route pose problème |
 | 28 | Changer les bornes du mode avancé pendant un run | non (config, `minutes` côté MCP) | des réglages modifiables depuis la vue du run | le bouton « arrêter et répondre » couvre le besoin principal |
 | 29 | ~~Arrêt demandé sans passage jugé pertinent~~ | **tranché (2026-12-07) : « pas de réponse »**, avec le passage le plus proche, comme en mode `relevant` | répondre quand même avec les meilleurs passages non jugés | mieux dit que deviné, même quand l'utilisateur arrête |

@@ -74,7 +74,7 @@ func Handler() http.Handler {
 		if name == "/index.html" {
 			// Answers are rendered as HTML built by the interface itself
 			// from escaped text; the policy is a second line of defence.
-			header.Set("Content-Security-Policy", "default-src 'self'; img-src https: http: data:; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+			header.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 			header.Set("Referrer-Policy", "no-referrer")
 		}
 		http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(f.body))

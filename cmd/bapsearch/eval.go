@@ -100,7 +100,7 @@ func evalCorpus(args []string) error {
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer cancel()
 		provider := search.NewSearXNG(cfg.Search.SearXNGURL, cfg.Search.Engines, nil)
-		if err := eval.BuildCorpus(ctx, provider, fetch.New(nil), questions, *top, *deadline, *pause, *dir, os.Stdout); err != nil {
+		if err := eval.BuildCorpus(ctx, provider, fetch.New(nil, cfg.Read.AllowPrivate), questions, *top, *deadline, *pause, *dir, os.Stdout); err != nil {
 			return err
 		}
 	}

@@ -72,7 +72,7 @@ func setup(t *testing.T) (*mcp.ClientSession, string) {
 	manager := runs.NewManager(bus, st, nil)
 	t.Cleanup(func() { manager.Shutdown(context.Background()) })
 	extractor, _ := extract.ByName("trafilatura")
-	fetcher := fetch.New(nil)
+	fetcher := fetch.New(nil, true)
 	e := engine.New(provider{urls: []string{pages.URL + "/a", pages.URL + "/blocked"}}, fetcher, extractor, words{},
 		engine.Config{Sources: 3, FetchDeadline: 5 * time.Second, ReadStart: engine.ReadFirst})
 	start := func(ctx context.Context, in engine.SearchInput) (string, error) {

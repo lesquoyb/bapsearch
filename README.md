@@ -96,6 +96,7 @@ All commands take `-config path` (default: `$BAPSEARCH_CONFIG`, else
 | `/mcp` | MCP server (Streamable HTTP): tools `search` (ranked passages of the pages read, with URLs), `read_page` (a page's main content), `find_passages` (a page's passages ranked for a question), `answer` (a cited answer) and `deep_research` (the advanced mode, with progress). Needs `server.mcp_token` from another machine. |
 | `GET /api/runs/{id}/events` | Server-sent events of a run. Resumes after `Last-Event-ID` (or `?after=N`) without loss or duplicates; answers `204` once the run is over and fully delivered. |
 | `POST /api/runs/{id}/cancel` | Cancel a running run (`202`, or `409` if it is not running). |
+| `GET /api/image?url=` | A result's picture, relayed so that the browser contacts no other site. Raster formats only, recognised from the content (no SVG); `400` bad URL, `403` private address, `415` not a picture, `502` the site failed, `504` no answer within `read.deadline`. |
 | `POST /api/runs/{id}/conclude` | Stop gathering and answer with what was found: the advanced mode stops searching and writes its synthesis (`202`, or `409`). Publishes `run.concluding`. |
 
 Every run ends with exactly one of `run.done`, `run.failed` or
@@ -119,6 +120,14 @@ as each one is searched and judged, `research.round` after each round and
 query; nothing bounds it by default, the user asks it to conclude)
 before the answer's own events; each sub-search's events are journaled as
 `sub.<type>`.
+
+Pages and pictures are fetched from URLs that come from results, pages and
+browsers, so bapsearch refuses the machine itself and private networks
+(loopback, 10/8, 172.16/12, 192.168/16, link-local including cloud metadata
+addresses…), checked on the address actually connected to and on every
+redirect: `page.failed` with kind `private`. Set `read.allow_private = true`
+to read an intranet. An HTTP proxy from the environment is used whatever its
+address.
 
 ## Use from Claude Code (MCP)
 

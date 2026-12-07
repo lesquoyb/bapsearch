@@ -34,7 +34,7 @@ func TestFetchHTMLWithHeaders(t *testing.T) {
 	}))
 	defer server.Close()
 
-	page, err := New(nil).NewSession().Fetch(context.Background(), server.URL+"/old", "fr")
+	page, err := New(nil, true).NewSession().Fetch(context.Background(), server.URL+"/old", "fr")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestCharsets(t *testing.T) {
 				w.Write(c.body)
 			}))
 			defer server.Close()
-			page, err := New(nil).NewSession().Fetch(context.Background(), server.URL, "")
+			page, err := New(nil, true).NewSession().Fetch(context.Background(), server.URL, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -90,7 +90,7 @@ func TestFailuresAreClassified(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	session := New(nil).NewSession()
+	session := New(nil, true).NewSession()
 	for path, want := range map[string]Kind{"/forbidden": KindBlocked, "/missing": KindHTTP, "/pdf": KindUnsupported} {
 		_, err := session.Fetch(context.Background(), server.URL+path, "")
 		if e := fetchErr(t, err); e.Kind != want {
@@ -129,7 +129,7 @@ func TestDeadlineIsGlobalNotPerPage(t *testing.T) {
 	releaseAll := func() { once.Do(func() { close(release) }) }
 	defer releaseAll()
 
-	session := New(nil).NewSession()
+	session := New(nil, true).NewSession()
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	var wg sync.WaitGroup
@@ -175,7 +175,7 @@ func TestSessionDownloadsOnce(t *testing.T) {
 	}))
 	defer server.Close()
 
-	session := New(nil).NewSession()
+	session := New(nil, true).NewSession()
 	var wg sync.WaitGroup
 	for i := 0; i < 5; i++ {
 		wg.Add(1)
@@ -196,7 +196,7 @@ func TestSessionDownloadsOnce(t *testing.T) {
 		t.Fatalf("%d downloads, want 1", hits.Load())
 	}
 	// Another session (another conversation) does not share the cache.
-	if _, err := New(nil).NewSession().Fetch(context.Background(), server.URL, ""); err != nil {
+	if _, err := New(nil, true).NewSession().Fetch(context.Background(), server.URL, ""); err != nil {
 		t.Fatal(err)
 	}
 	if hits.Load() != 2 {
@@ -215,7 +215,7 @@ func TestTooLargeFailsLoudly(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	_, err := New(nil).NewSession().Fetch(context.Background(), server.URL, "")
+	_, err := New(nil, true).NewSession().Fetch(context.Background(), server.URL, "")
 	if e := fetchErr(t, err); e.Kind != KindTooLarge {
 		t.Fatalf("kind %s", e.Kind)
 	}

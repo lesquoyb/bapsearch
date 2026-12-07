@@ -18,6 +18,11 @@
     }
   }
 
+  // The pictures go through bapsearch: the browser contacts no other site.
+  function relayed(image) {
+    return '/api/image?url=' + encodeURIComponent(image);
+  }
+
   // Images of the pages read (og:image) and of the results, once each: a
   // carousel that costs no model.
   const images = $derived.by(() => {
@@ -38,7 +43,7 @@
   <div class="carousel" aria-label="Images des sources">
     {#each images as im (im.image)}
       <a href={im.url} target="_blank" rel="noopener noreferrer" title={im.title} onclick={() => opened(im.url)}>
-        <img src={im.image} alt={im.title} loading="lazy" referrerpolicy="no-referrer" onerror={(e) => (e.currentTarget.parentElement.hidden = true)} />
+        <img src={relayed(im.image)} alt={im.title} loading="lazy" onerror={(e) => (e.currentTarget.parentElement.hidden = true)} />
       </a>
     {/each}
   </div>

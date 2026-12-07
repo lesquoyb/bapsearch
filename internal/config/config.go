@@ -78,6 +78,12 @@ type ReadConfig struct {
 	// that answered weigh at least as much as those still searching), "first"
 	// (the first engine's top results at once) or "all" (every engine).
 	Start string `toml:"start"`
+	// AllowPrivate lets pages and pictures be read from the machine itself
+	// and private networks, refused by default: the URLs come from search
+	// results, pages and browsers, and the services next to bapsearch (its
+	// models, its authentication, a cloud's metadata address) are there. For
+	// an intranet.
+	AllowPrivate bool `toml:"allow_private"`
 }
 
 // RankConfig is how passages are ordered: a model-free ranker orders every

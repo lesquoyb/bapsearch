@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"io"
 	"mime"
-	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -36,6 +35,7 @@ const (
 	KindTooLarge    Kind = "too_large"   // see MaxBody
 	KindDeadline    Kind = "deadline"    // the batch deadline passed or the run was cancelled
 	KindNetwork     Kind = "network"     // DNS, TLS, connection
+	KindPrivate     Kind = "private"     // the machine itself or a private network: see New
 	KindInvalid     Kind = "invalid"     // unusable URL
 )
 
@@ -77,28 +77,29 @@ func (p *Page) IsHTML() bool {
 
 // Fetcher holds the shared transport. Use one Session per conversation.
 type Fetcher struct {
-	transport http.RoundTripper
-	userAgent string
+	transport    http.RoundTripper
+	userAgent    string
+	allowPrivate bool
+	images       *http.Client
 }
 
 // UserAgent is a current desktop browser's: sites answer generic clients
 // with 403s and stubs (the prototype's "bap-search/0.1" was refused often).
 const UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
 
-// New returns a Fetcher. transport may be nil.
-func New(transport http.RoundTripper) *Fetcher {
+// New returns a Fetcher. The URLs it is given come from search results, web
+// pages and browsers, so unless allowPrivate it refuses the machine itself
+// and private networks (the services next to bapsearch: its models, its
+// authentication, a cloud's metadata address): on the address dialed with
+// the default transport (nil), and on the URL and each redirect in any case.
+// allowPrivate is for reading an intranet.
+func New(transport http.RoundTripper, allowPrivate bool) *Fetcher {
 	if transport == nil {
-		transport = &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
-			DialContext:           (&net.Dialer{KeepAlive: 30 * time.Second}).DialContext,
-			ForceAttemptHTTP2:     true,
-			MaxIdleConns:          100,
-			MaxIdleConnsPerHost:   8,
-			IdleConnTimeout:       90 * time.Second,
-			ExpectContinueTimeout: time.Second,
-		}
+		transport = guardedTransport(allowPrivate, http.ProxyFromEnvironment)
 	}
-	return &Fetcher{transport: transport, userAgent: UserAgent}
+	f := &Fetcher{transport: transport, userAgent: UserAgent, allowPrivate: allowPrivate}
+	f.images = &http.Client{Transport: transport, CheckRedirect: f.checkRedirect}
+	return f
 }
 
 // Session fetches pages for one conversation: each URL is downloaded once
@@ -122,7 +123,7 @@ func (f *Fetcher) NewSession() *Session {
 	jar, _ := cookiejar.New(nil)
 	return &Session{
 		fetcher: f,
-		client:  &http.Client{Transport: f.transport, Jar: jar},
+		client:  &http.Client{Transport: f.transport, Jar: jar, CheckRedirect: f.checkRedirect},
 		entries: map[string]*entry{},
 	}
 }
@@ -165,11 +166,45 @@ func isDeadline(err error) bool {
 	return errors.As(err, &fetchErr) && fetchErr.Kind == KindDeadline
 }
 
-func (s *Session) download(ctx context.Context, rawURL, language string) (*Page, error) {
-	start := time.Now()
+// parse accepts an http(s) URL that refuseURL lets through.
+func (f *Fetcher) parse(rawURL string) (*url.URL, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return nil, &Error{Kind: KindInvalid, Err: fmt.Errorf("unusable URL %q", rawURL)}
+	}
+	if err := f.refuseURL(u); err != nil {
+		return nil, &Error{Kind: KindPrivate, Err: err}
+	}
+	return u, nil
+}
+
+// requestError classifies a failed request.
+func requestError(ctx context.Context, err error) *Error {
+	switch {
+	case errors.Is(err, errPrivate):
+		return &Error{Kind: KindPrivate, Err: err}
+	case ctx.Err() != nil:
+		return &Error{Kind: KindDeadline, Err: ctx.Err()}
+	}
+	return &Error{Kind: KindNetwork, Err: err}
+}
+
+// statusError classifies a status that is not a success, nil otherwise.
+func statusError(status int) *Error {
+	switch {
+	case status == 401 || status == 403 || status == 429 || status == 503:
+		return &Error{Kind: KindBlocked, Status: status, Err: errors.New(http.StatusText(status))}
+	case status < 200 || status > 299:
+		return &Error{Kind: KindHTTP, Status: status, Err: errors.New(http.StatusText(status))}
+	}
+	return nil
+}
+
+func (s *Session) download(ctx context.Context, rawURL, language string) (*Page, error) {
+	start := time.Now()
+	u, err := s.fetcher.parse(rawURL)
+	if err != nil {
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
@@ -182,19 +217,13 @@ func (s *Session) download(ctx context.Context, rawURL, language string) (*Page,
 
 	resp, err := s.client.Do(req)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, &Error{Kind: KindDeadline, Err: ctx.Err()}
-		}
-		return nil, &Error{Kind: KindNetwork, Err: err}
+		return nil, requestError(ctx, err)
 	}
 	defer resp.Body.Close()
 
 	page := &Page{URL: rawURL, FinalURL: resp.Request.URL.String(), Status: resp.StatusCode}
-	switch status := resp.StatusCode; {
-	case status == 401 || status == 403 || status == 429 || status == 503:
-		return nil, &Error{Kind: KindBlocked, Status: status, Err: errors.New(http.StatusText(status))}
-	case status < 200 || status > 299:
-		return nil, &Error{Kind: KindHTTP, Status: status, Err: errors.New(http.StatusText(status))}
+	if err := statusError(resp.StatusCode); err != nil {
+		return nil, err
 	}
 	mediaType, params, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	page.ContentType = strings.ToLower(mediaType)

@@ -71,7 +71,7 @@ func buildApp(cfg config.Config) (*app, error) {
 		}
 		refine = rank.Judge{Model: generator.Judge}
 	}
-	fetcher := fetch.New(nil)
+	fetcher := fetch.New(nil, cfg.Read.AllowPrivate)
 	provider := search.NewSearXNG(cfg.Search.SearXNGURL, cfg.Search.Engines, nil).WithWeights(cfg.Search.Weights)
 	e := engine.New(provider, fetcher, extractor, sizer, engine.Config{
 		Sources:        cfg.Read.Sources,

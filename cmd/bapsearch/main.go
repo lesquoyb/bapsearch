@@ -168,6 +168,8 @@ func serve(args []string) error {
 	server.EnableSearch(start)
 	server.EnableResearch(startResearch)
 	server.EnableHistory(st)
+	// The pictures of the results, relayed: the browser contacts no other site.
+	server.EnableImages(a.fetcher, cfg.Read.Deadline.Duration)
 	// The web interface, embedded: everything not routed above.
 	server.Mux().Handle("/", ui.Handler())
 	// MCP clients (Claude Code: claude mcp add --transport http bapsearch
