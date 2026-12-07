@@ -1166,3 +1166,4 @@ config sans toucher au code. Les mesures sont dans les sections des blocs.
 | 26 | Refus de Claude (`stop_reason: refusal`) | erreur, avec sa catégorie | repli côté serveur (`fallbacks`, en bêta) | une réponse d'un autre modèle contre un échec franc |
 | 27 | Onboarding au premier lancement | absent (config et doc) | un assistant dans l'UI : modèles, moteurs mesurés depuis le réseau, URL de contact Wikipedia | mise en route sans lire la doc, contre du code d'UI en plus |
 | 28 | Changer les bornes du mode avancé pendant un run | non (config, `minutes` côté MCP) | des réglages modifiables depuis la vue du run | le bouton « arrêter et répondre » couvre le besoin principal |
+| 29 | ~~Arrêt demandé sans passage jugé pertinent~~ | **tranché (2026-12-07) : « pas de réponse »**, avec le passage le plus proche, comme en mode `relevant` | répondre quand même avec les meilleurs passages non jugés | mieux dit que deviné, même quand l'utilisateur arrête |
