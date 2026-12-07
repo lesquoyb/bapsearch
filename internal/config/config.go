@@ -99,17 +99,23 @@ type RankConfig struct {
 	Instruction string `toml:"instruction"`
 }
 
-// ResearchConfig bounds the advanced mode (docs/refonte.md § 8): sub-questions
+// ResearchConfig covers the advanced mode (docs/refonte.md § 8): sub-questions
 // searched, those not answered searched again with new queries, then a
-// cited synthesis.
+// cited synthesis. It goes to the end of the question: no bound by default
+// (0 everywhere); the user stops it when they want, and gets the answer
+// from what was found.
 type ResearchConfig struct {
 	// Rounds is the most searches of one sub-question: its first query,
-	// then new ones while it is not answered. A sub-question that needs
-	// another's answer is searched after it.
+	// then new ones while it is not answered (0: no bound). A sub-question
+	// that needs another's answer is searched after it.
 	Rounds int `toml:"rounds"`
-	// Deadline bounds planning and searching; the synthesis then has its
-	// own answer.deadline.
+	// Deadline bounds planning and searching (0: no bound).
 	Deadline Duration `toml:"deadline"`
+	// AnswerDeadline bounds the time the generator spends reading the
+	// synthesis's prompt, as answer.deadline does for a simple search, the
+	// best passage of each sub-question read whatever the time (0: only the
+	// context bounds the prompt).
+	AnswerDeadline Duration `toml:"answer_deadline"`
 	// Parallel is how many sub-questions are searched at once; 0: as many
 	// as the refining model scores at once (measured at start-up).
 	Parallel int `toml:"parallel"`
@@ -229,10 +235,7 @@ func Defaults() Config {
 			Coverage: "generator",
 			Deadline: Duration{10 * time.Second},
 		},
-		Research: ResearchConfig{
-			Rounds:   3,
-			Deadline: Duration{3 * time.Minute},
-		},
+		// The advanced mode has no bound by default.
 		Models: ModelsConfig{
 			Generator: Endpoint{
 				Provider:    "openai",
@@ -247,17 +250,16 @@ func Defaults() Config {
 }
 
 // DefaultEngines are the engines that answered best in the block 1
-// measurement (SearXNG 2026.12.3, docs/refonte.md § 18): together they left
-// no question without results, first results in 300 ms (median). Which
-// engines work depends on the network: run `bapsearch eval engines`.
+// measurement (SearXNG 2026.12.3, docs/refonte.md § 18), yandex left out for
+// its privacy policy (add it back in search.engines). Which engines work
+// depends on the network: run `bapsearch eval engines`.
 func DefaultEngines() []string {
-	return []string{"google cse", "yandex", "mwmbl", "fynd", "bing"}
+	return []string{"google cse", "mwmbl", "fynd", "bing"}
 }
 
 // DefaultWeights hear the default engines that often return off-topic pages
-// half as much (google cse and yandex had the expected answer in their
-// snippets for 97 % and 93 % of the evaluation questions, the others 33 %
-// at most). Measured on the evaluation corpus (docs/refonte.md § 18): with
+// half as much (google cse had the expected answer in its snippets for
+// 97 % of the evaluation questions, the others 33 % at most). Measured on the evaluation corpus (docs/refonte.md § 18): with
 // 4 pages read per question, pages holding the answer go from 41 to 65;
 // weights taken from the measured rates do no better than this halving.
 func DefaultWeights() map[string]float64 {
@@ -417,11 +419,11 @@ func (c Config) Validate() error {
 	if c.Server.UserHeader != "" && len(c.Server.TrustedProxies) == 0 {
 		problems = append(problems, "server.user_header needs server.trusted_proxies: the addresses the proxy connects from")
 	}
-	if c.Research.Rounds < 1 {
-		problems = append(problems, "research.rounds must be at least 1")
+	if c.Research.Rounds < 0 {
+		problems = append(problems, "research.rounds must not be negative (0: no bound)")
 	}
-	if c.Research.Deadline.Duration <= 0 {
-		problems = append(problems, "research.deadline must be positive")
+	if c.Research.Deadline.Duration < 0 || c.Research.AnswerDeadline.Duration < 0 {
+		problems = append(problems, "research.deadline and research.answer_deadline must not be negative (0: no bound)")
 	}
 	if c.Research.Parallel < 0 {
 		problems = append(problems, "research.parallel must not be negative (0: measured)")

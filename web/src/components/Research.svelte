@@ -7,6 +7,7 @@
     rounds: 'arrêt : nombre de tours atteint',
     deadline: 'arrêt : temps de recherche écoulé',
     'no new query': 'arrêt : aucune nouvelle requête à essayer',
+    asked: 'arrêt demandé : réponse avec ce qui a été trouvé',
   };
 
   const stateLabel = {

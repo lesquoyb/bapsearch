@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"github.com/lesquoyb/bapsearch/internal/fetch"
 	"github.com/lesquoyb/bapsearch/internal/llm"
 	"github.com/lesquoyb/bapsearch/internal/passages"
+	"github.com/lesquoyb/bapsearch/internal/runs"
 )
 
 // planner answers the planning and rewriting prompts from fixed replies.
@@ -69,6 +71,8 @@ type searcher struct {
 	running  int
 	most     int
 	delay    time.Duration
+	// slow: a query containing it waits until its search is stopped.
+	slow string
 }
 
 func (s *searcher) Search(ctx context.Context, run engine.Emitter, in engine.SearchInput, _ *fetch.Session) (engine.Found, error) {
@@ -82,6 +86,10 @@ func (s *searcher) Search(ctx context.Context, run engine.Emitter, in engine.Sea
 		s.running--
 		s.mu.Unlock()
 	}()
+	if s.slow != "" && strings.Contains(in.Query, s.slow) {
+		<-ctx.Done()
+		return engine.Found{}, ctx.Err()
+	}
 	if s.delay > 0 {
 		select {
 		case <-time.After(s.delay):
@@ -382,5 +390,41 @@ func TestWaitingSubquestionOutOfTime(t *testing.T) {
 	done := rec.last(EventDone).(Done)
 	if done.Stopped != StopTime || len(s.searched) != 1 || rec.data[EventResolved] != nil {
 		t.Fatalf("done = %+v, searched %d: out of time, the waiting one is not searched", done, len(s.searched))
+	}
+}
+
+func TestConcludeWithWhatWasFound(t *testing.T) {
+	// One sub-question answers at once, the other would search forever:
+	// the user asks to conclude, and the synthesis uses what was found.
+	gen := &planner{plan: `{"subquestions":[{"question":"A ?","query":"good a","after":[]},{"question":"B ?","query":"slow b","after":[]}]}`}
+	s := &searcher{slow: "slow"}
+	a := &answerer{}
+	rec := &recorder{}
+	ctx, conclude := runs.WithGathering(context.Background())
+	time.AfterFunc(100*time.Millisecond, conclude)
+	if err := New(gen, s, a, nil, nil, Config{Parallel: 2}).Run(ctx, rec, Input{Query: "A et B ?"}); err != nil {
+		t.Fatal(err)
+	}
+	done := rec.last(EventDone).(Done)
+	if done.Stopped != StopAsked || done.Answered != 1 || done.Unanswered != 1 {
+		t.Fatalf("done = %+v", done)
+	}
+	if len(a.found.Passages) != 1 || a.found.Passages[0].URL != "https://good-a" {
+		t.Fatalf("the synthesis gets what was found: %+v", a.found.Passages)
+	}
+}
+
+func TestNoBoundByDefault(t *testing.T) {
+	// Without rounds, a sub-question is searched again for as long as the
+	// generator finds new queries.
+	gen := &planner{plan: `{"subquestions":[{"question":"Q ?","query":"bad 1","after":[]}]}`}
+	for i := 2; i <= 6; i++ {
+		gen.rewrites = append(gen.rewrites, fmt.Sprintf(`{"queries":[{"id":1,"query":"bad %d"}]}`, i))
+	}
+	s := &searcher{}
+	rec := &recorder{}
+	New(gen, s, &answerer{}, nil, nil, Config{}).Run(context.Background(), rec, Input{Query: "Q ?"})
+	if done := rec.last(EventDone).(Done); done.Stopped != StopNoQuery || done.Rounds != 6 || len(s.searched) != 6 {
+		t.Fatalf("done = %+v, searched %d", done, len(s.searched))
 	}
 }

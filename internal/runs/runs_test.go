@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -157,5 +158,36 @@ func TestShutdownCancelsLiveRuns(t *testing.T) {
 	got := eventsOf(t, bus, id)
 	if got[len(got)-1].Type != events.RunCancelled {
 		t.Fatalf("events = %v", types(got))
+	}
+}
+
+func TestRunConclude(t *testing.T) {
+	manager, bus, st := setup(t)
+	started := make(chan struct{})
+	id, _ := manager.Start(context.Background(), "test", nil, func(ctx context.Context, run *Run) error {
+		close(started)
+		gathering := Gathering(ctx)
+		<-gathering.Done()
+		if !errors.Is(context.Cause(gathering), ErrConcluded) || ctx.Err() != nil {
+			return errors.New("gathering ended for another reason")
+		}
+		// The run goes on: it answers with what it found.
+		return run.Emit("answer.done", map[string]string{"text": "ok"})
+	})
+	<-started
+	if !manager.Conclude(id) || !manager.Conclude(id) {
+		t.Fatal("conclude reported the run as not live")
+	}
+	got := types(eventsOf(t, bus, id))
+	want := []string{events.RunStarted, events.RunConcluding, "answer.done", events.RunDone}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("events = %v, want %v (run.concluding once)", got, want)
+	}
+	waitStatus(t, st, id, store.StatusDone)
+	if manager.Conclude(id) {
+		t.Fatal("a finished run cannot conclude")
+	}
+	if Gathering(context.Background()) != context.Background() {
+		t.Fatal("outside a run, Gathering is the context itself")
 	}
 }

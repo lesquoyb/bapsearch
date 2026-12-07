@@ -6,7 +6,7 @@
 // Every event type a search run can carry. EventSource only delivers named
 // events to listeners registered for their name.
 export const eventTypes = [
-  'run.started', 'run.done', 'run.failed', 'run.cancelled',
+  'run.started', 'run.done', 'run.failed', 'run.cancelled', 'run.concluding',
   'results.raw', 'results.done',
   'page.fetched', 'page.failed', 'page.extracted', 'page.unreadable',
   'passages.ready', 'passages.failed', 'pages.done',
@@ -56,6 +56,7 @@ export class Run {
   subquestions = $state([]);
   rounds = $state([]);
   researchDone = $state(null);
+  concluding = $state(false); // the user asked to answer with what was found
 
   #source = null;
 
@@ -70,6 +71,7 @@ export class Run {
     if (this.status === 'cancelled') return 'annulé';
     if (this.status === 'lost') return 'connexion perdue';
     if (this.status === 'connecting') return 'connexion…';
+    if (this.concluding && !this.researchDone) return 'arrêt de la recherche…';
     if (this.subquestions.length && !this.researchDone) return 'recherche approfondie…';
     if (this.answerDone && this.input.answer && !this.coverage && !this.coverageError) return 'vérification de la réponse…';
     if (this.budget && !this.answerDone) return this.serverStatus || (this.answer ? 'rédaction…' : 'lecture des sources par le modèle…');
@@ -160,6 +162,9 @@ export class Run {
       case 'run.cancelled':
         this.status = 'cancelled';
         this.ended = ev.at;
+        break;
+      case 'run.concluding':
+        this.concluding = true;
         break;
       case 'results.raw':
         this.results = d.results || [];
@@ -288,6 +293,11 @@ export async function startResearch(input) {
 
 export async function cancelRun(id) {
   await fetch(`/api/runs/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
+}
+
+// concludeRun asks a run to stop searching and answer with what it found.
+export async function concludeRun(id) {
+  await fetch(`/api/runs/${encodeURIComponent(id)}/conclude`, { method: 'POST' });
 }
 
 export async function listRuns(after) {

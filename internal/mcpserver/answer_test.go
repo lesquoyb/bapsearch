@@ -55,7 +55,7 @@ func answerSetup(t *testing.T, onProgress func(*mcp.ProgressNotificationClientRe
 			return answerEvents(run)
 		})
 	}
-	server := New(Deps{Start: start, Research: startResearch, Bus: bus, Cancel: manager.Cancel, Sources: 3}, "test")
+	server := New(Deps{Start: start, Research: startResearch, Bus: bus, Cancel: manager.Cancel, Conclude: manager.Conclude, Sources: 3}, "test")
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 	ctx := context.Background()
 	if _, err := server.Connect(ctx, serverTransport, nil); err != nil {

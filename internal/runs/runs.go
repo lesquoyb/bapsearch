@@ -1,7 +1,9 @@
 // Package runs starts, tracks and cancels runs. A run function receives a
 // context (cancelled on user request or shutdown) and emits events; the
 // manager guarantees exactly one terminal event per run, whatever happens
-// (return, error, cancellation, panic).
+// (return, error, cancellation, panic). A run that gathers for as long as it
+// is let (the advanced mode) also watches Gathering(ctx): the user may ask
+// it to conclude with what it has found.
 package runs
 
 import (
@@ -42,6 +44,36 @@ func User(ctx context.Context) string {
 // Func is the body of a run.
 type Func func(ctx context.Context, run *Run) error
 
+// ErrConcluded is the cause of a gathering context ended by Manager.Conclude.
+var ErrConcluded = errors.New("the user asked to conclude with what was found")
+
+type gatheringKey struct{}
+
+// Gathering is the context a run gathers in: done, with cause ErrConcluded,
+// once the user asks the run to conclude (Manager.Conclude), and when the
+// run ends. Outside a run, ctx itself.
+func Gathering(ctx context.Context) context.Context {
+	if g, ok := ctx.Value(gatheringKey{}).(context.Context); ok {
+		return g
+	}
+	return ctx
+}
+
+// WithGathering gives ctx a gathering context (see Gathering) and the
+// function that ends it with ErrConcluded. Manager.Start does it for every
+// run; tests of run bodies do it themselves.
+func WithGathering(ctx context.Context) (context.Context, func()) {
+	gathering, conclude := context.WithCancelCause(ctx)
+	return context.WithValue(ctx, gatheringKey{}, gathering), func() { conclude(ErrConcluded) }
+}
+
+// live is a running run's controls.
+type live struct {
+	cancel    context.CancelFunc
+	conclude  func()
+	concluded bool
+}
+
 // Run is the handle given to a run body.
 type Run struct {
 	ID  string
@@ -66,7 +98,7 @@ type Manager struct {
 	wg         sync.WaitGroup
 
 	mu     sync.Mutex
-	active map[string]context.CancelFunc
+	active map[string]*live
 }
 
 // NewManager creates a manager.
@@ -82,7 +114,7 @@ func NewManager(bus *events.Bus, st Store, logger *slog.Logger) *Manager {
 		now:        time.Now,
 		base:       base,
 		cancelBase: cancel,
-		active:     map[string]context.CancelFunc{},
+		active:     map[string]*live{},
 	}
 }
 
@@ -118,8 +150,9 @@ func (m *Manager) Start(ctx context.Context, kind string, input any, fn Func) (s
 	}
 
 	runCtx, cancel := context.WithCancel(m.base)
+	runCtx, conclude := WithGathering(runCtx)
 	m.mu.Lock()
-	m.active[id] = cancel
+	m.active[id] = &live{cancel: cancel, conclude: conclude}
 	m.mu.Unlock()
 
 	m.wg.Add(1)
@@ -174,12 +207,35 @@ func (m *Manager) finish(ctx context.Context, id string, err error) {
 // was live.
 func (m *Manager) Cancel(id string) bool {
 	m.mu.Lock()
-	cancel := m.active[id]
+	run := m.active[id]
 	m.mu.Unlock()
-	if cancel == nil {
+	if run == nil {
 		return false
 	}
-	cancel()
+	run.cancel()
+	return true
+}
+
+// Conclude asks a live run to stop gathering and conclude with what it has
+// found (run.concluding is published once). It reports whether the run was
+// live.
+func (m *Manager) Conclude(id string) bool {
+	m.mu.Lock()
+	run := m.active[id]
+	first := run != nil && !run.concluded
+	if first {
+		run.concluded = true
+	}
+	m.mu.Unlock()
+	if run == nil {
+		return false
+	}
+	if first {
+		if _, err := m.bus.Publish(id, events.RunConcluding, nil); err != nil {
+			m.logger.Error("run_concluding_publish_failed", "run_id", id, "error", err)
+		}
+		run.conclude()
+	}
 	return true
 }
 

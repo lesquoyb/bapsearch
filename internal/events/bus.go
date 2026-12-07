@@ -38,6 +38,9 @@ const (
 	RunDone      = "run.done"
 	RunFailed    = "run.failed"
 	RunCancelled = "run.cancelled"
+	// RunConcluding: the user asked the run to stop gathering and conclude
+	// with what it found (not terminal: the answer follows).
+	RunConcluding = "run.concluding"
 )
 
 // IsTerminal reports whether an event type ends a run.

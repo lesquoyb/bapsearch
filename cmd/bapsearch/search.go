@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/lesquoyb/bapsearch/internal/agent"
@@ -89,7 +90,9 @@ func buildApp(cfg config.Config) (*app, error) {
 		Coverage: cfg.Answer.Coverage,
 		Deadline: cfg.Answer.Deadline.Duration,
 	})
-	researcher := research.New(generator, e, answerer, fetcher.NewSession, e.RefineParallel, research.Config{
+	// The synthesis has its own reading-time bound (none by default).
+	synthesis := answerer.WithDeadline(cfg.Research.AnswerDeadline.Duration)
+	researcher := research.New(generator, e, synthesis, fetcher.NewSession, e.RefineParallel, research.Config{
 		Rounds:   cfg.Research.Rounds,
 		Deadline: cfg.Research.Deadline.Duration,
 		Parallel: cfg.Research.Parallel,
@@ -162,8 +165,32 @@ func runSearch(args []string, name string) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	// Ctrl+C during a research stops the searching: the answer is written
+	// from what was found. Otherwise, or the second time, it cancels.
+	var researching atomic.Pointer[string]
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	defer signal.Stop(interrupts)
+	go func() {
+		concluded := false
+		for {
+			select {
+			case <-interrupts:
+			case <-ctx.Done():
+				return
+			}
+			if id := researching.Load(); id != nil && !concluded {
+				concluded = true
+				fmt.Fprintln(os.Stderr, "\nstopping the search: the answer is written from what was found (Ctrl+C again to cancel)")
+				manager.Conclude(*id)
+				continue
+			}
+			cancel()
+			return
+		}
+	}()
 	// As serve does at startup: sizing and the refining ranker's
 	// parallelism are measured before the run, outside its timeline.
 	if report, err := a.engine.Warm(ctx); err != nil {
@@ -188,6 +215,9 @@ func runSearch(args []string, name string) error {
 	}
 	if err != nil {
 		return err
+	}
+	if name == "research" {
+		researching.Store(&id)
 	}
 	cursor, err := bus.Subscribe(ctx, id, 0)
 	if err != nil {

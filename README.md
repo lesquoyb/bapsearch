@@ -30,6 +30,10 @@ hosted model (Claude, Gemini) while decisions stay local.
   `docker run` line in [bapsearch.example.toml](bapsearch.example.toml).
 - Optional: a reranker served the same way (`llama-server --rerank`). Without
   one, ranking uses BM25.
+- Optional: Wikipedia and Wikidata as engines. Their API policy asks for a
+  contact URL: set `SEARXNG_CONTACT_URL` for SearXNG (a page or `mailto:`
+  where they can reach you), then add `"wikipedia"`, `"wikidata"` to
+  `search.engines`.
 
 ## Quick start
 
@@ -92,6 +96,7 @@ All commands take `-config path` (default: `$BAPSEARCH_CONFIG`, else
 | `/mcp` | MCP server (Streamable HTTP): tools `search` (ranked passages of the pages read, with URLs), `read_page` (a page's main content), `find_passages` (a page's passages ranked for a question), `answer` (a cited answer) and `deep_research` (the advanced mode, with progress). Needs `server.mcp_token` from another machine. |
 | `GET /api/runs/{id}/events` | Server-sent events of a run. Resumes after `Last-Event-ID` (or `?after=N`) without loss or duplicates; answers `204` once the run is over and fully delivered. |
 | `POST /api/runs/{id}/cancel` | Cancel a running run (`202`, or `409` if it is not running). |
+| `POST /api/runs/{id}/conclude` | Stop gathering and answer with what was found: the advanced mode stops searching and writes its synthesis (`202`, or `409`). Publishes `run.concluding`. |
 
 Every run ends with exactly one of `run.done`, `run.failed` or
 `run.cancelled`. Nothing polls: clients and internal steps are woken by
@@ -110,7 +115,8 @@ the decision model judged no passage relevant.
 
 The advanced mode publishes `plan.subquestions`, then `subquestion.updated`
 as each one is searched and judged, `research.round` after each round and
-`research.done` (why it stopped: covered, rounds, deadline, no new query)
+`research.done` (why it stopped: covered, asked, rounds, deadline, no new
+query; nothing bounds it by default, the user asks it to conclude)
 before the answer's own events; each sub-search's events are journaled as
 `sub.<type>`.
 
@@ -123,7 +129,9 @@ claude mcp add --transport http bapsearch http://localhost:8080/mcp
 `search` runs a full search (journaled like any other run: `bapsearch
 timeline <run_id>`) and returns the passages the decision model verified,
 best first, or one per page read without one; `limit` asks for more.
-`answer` and `deep_research` return the answer with its numbered sources.
+`answer` and `deep_research` return the answer with its numbered sources;
+`deep_research` takes an optional `minutes` after which it answers from what
+it found (no bound by default).
 From another machine, add `--header "Authorization: Bearer <mcp_token>"`.
 
 ## Development

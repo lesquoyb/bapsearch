@@ -69,6 +69,8 @@ services:
     restart: unless-stopped
     environment:
       SEARXNG_SECRET: ${SEARXNG_SECRET:?set SEARXNG_SECRET in .env}
+      # Optional (Wikipedia, Wikidata): see .env.example.
+      SEARXNG_CONTACT_URL: ${SEARXNG_CONTACT_URL:-}
     volumes:
       - ../contrib/searxng/settings.yml:/etc/searxng/settings.yml:ro
     networks: [search]

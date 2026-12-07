@@ -287,7 +287,7 @@ func TestPrepareFitsTheReadingTime(t *testing.T) {
 	}
 	gen := &fakeGen{context: 100000}
 	a := New(gen, wordCounter{}, Config{Passages: PassagesRelevant, Sources: 4, Deadline: 25 * time.Second})
-	a.rate = 10 // tokens/s: 250 tokens in 25 s, the question included
+	a.speed.rate = 10 // tokens/s: 250 tokens in 25 s, the question included
 	budget, _, err := a.Prepare(context.Background(), "q", engine.Found{Passages: ranked})
 	if err != nil {
 		t.Fatal(err)
@@ -299,7 +299,7 @@ func TestPrepareFitsTheReadingTime(t *testing.T) {
 		t.Fatalf("read tokens %d: the prompt minus its cached start (%d)", budget.ReadTokens, prefix.Tokens)
 	}
 
-	a.rate = 1 // not even one passage in time: the best one still goes in
+	a.speed.rate = 1 // not even one passage in time: the best one still goes in
 	budget, _, err = a.Prepare(context.Background(), "q", engine.Found{Passages: ranked})
 	if err != nil || len(budget.Sources) != 1 || budget.NoTime != 5 || budget.OverTime != 1 {
 		t.Fatalf("budget = %+v, %v", budget, err)
@@ -322,12 +322,12 @@ func TestPrepareFitsTheReadingTime(t *testing.T) {
 func TestObserveLearnsTheReadingSpeed(t *testing.T) {
 	a := New(&fakeGen{context: 4000}, wordCounter{}, Config{})
 	a.observe(llm.Result{PromptProcessed: 20, PromptDuration: time.Second})
-	if a.rate != 0 {
+	if a.speed.rate != 0 {
 		t.Fatal("a cached prompt says nothing about the speed")
 	}
 	a.observe(llm.Result{PromptProcessed: 500, PromptDuration: 10 * time.Second})
 	a.observe(llm.Result{PromptProcessed: 300, PromptDuration: 3 * time.Second})
-	if a.rate != 75 {
-		t.Fatalf("rate = %v, want the mean of 50 and 100", a.rate)
+	if a.speed.rate != 75 {
+		t.Fatalf("rate = %v, want the mean of 50 and 100", a.speed.rate)
 	}
 }

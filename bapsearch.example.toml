@@ -26,7 +26,11 @@ data_dir = "data"
 # answers. Measure them from your network with `bapsearch eval engines`.
 [search]
 searxng_url = "http://localhost:8888"
-engines = ["google cse", "yandex", "mwmbl", "fynd", "bing"]   # measured; varies by network
+engines = ["google cse", "mwmbl", "fynd", "bing"]   # measured; varies by network
+# Others SearXNG offers, depending on your network: "yandex" (answered every
+# query here; left out for its privacy policy), "brave" (limits bursts),
+# "duckduckgo" (a CAPTCHA from this machine's address), "wikipedia" and
+# "wikidata" (they ask for a contact URL: SEARXNG_CONTACT_URL for SearXNG).
 language = "auto"
 
 # Engines that often return off-topic pages are heard half as much in the
@@ -71,8 +75,12 @@ deadline = "10s"        # time the generator may spend reading the prompt (measu
 # is read even past answer.deadline). A sub-question that needs another's
 # answer waits for it and is rewritten with it before being searched.
 [research]
-rounds = 3          # searches of one sub-question at most (new queries while unanswered)
-deadline = "3m"     # time for planning and searching (the answer then has answer.deadline)
+# No bound by default: it goes to the end of the question, and the user stops
+# it when they want (the "arrêter et répondre" button, Ctrl+C on the command
+# line): the answer is then written from what was found.
+rounds = 0          # searches of one sub-question at most (new queries while unanswered); 0: no bound
+deadline = "0s"     # time for planning and searching; "0s": no bound
+answer_deadline = "0s"   # time to read the synthesis's prompt, as answer.deadline; "0s": the context alone
 parallel = 0        # sub-questions searched at once; 0: as many as the decision model scores at once
 
 # The model that writes (answers, reformulations). Required.

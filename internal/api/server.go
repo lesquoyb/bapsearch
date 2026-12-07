@@ -41,6 +41,7 @@ func New(bus *events.Bus, manager *runs.Manager, logger *slog.Logger) *Server {
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
 	s.mux.HandleFunc("GET /api/runs/{id}/events", s.handleRunEvents)
 	s.mux.HandleFunc("POST /api/runs/{id}/cancel", s.handleRunCancel)
+	s.mux.HandleFunc("POST /api/runs/{id}/conclude", s.handleRunConclude)
 	return s
 }
 
@@ -58,6 +59,16 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) handleRunCancel(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if !s.runs.Cancel(id) {
+		writeJSONError(w, http.StatusConflict, "run is not running")
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
+}
+
+// handleRunConclude asks a run to stop gathering and answer with what it
+// found (the advanced mode stops searching and writes its synthesis).
+func (s *Server) handleRunConclude(w http.ResponseWriter, r *http.Request) {
+	if !s.runs.Conclude(r.PathValue("id")) {
 		writeJSONError(w, http.StatusConflict, "run is not running")
 		return
 	}

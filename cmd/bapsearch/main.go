@@ -173,7 +173,7 @@ func serve(args []string) error {
 	// MCP clients (Claude Code: claude mcp add --transport http bapsearch
 	// http://host:port/mcp) get the same searches, journaled like the UI's.
 	server.Mux().Handle("/mcp", mcpserver.Handler(mcpserver.New(mcpserver.Deps{
-		Engine: searchEngine, Fetcher: a.fetcher, Start: start, Research: startResearch, Bus: bus, Cancel: manager.Cancel, Sources: cfg.Read.Sources,
+		Engine: searchEngine, Fetcher: a.fetcher, Start: start, Research: startResearch, Bus: bus, Cancel: manager.Cancel, Conclude: manager.Conclude, Sources: cfg.Read.Sources,
 	}, version)))
 
 	// Cancelling baseCtx ends every request context, which closes open SSE

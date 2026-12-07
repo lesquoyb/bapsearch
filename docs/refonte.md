@@ -966,9 +966,11 @@ servait aux mesures du bloc 4).
   pas pour la question entière ; le modèle de décision tranche pour chacune
   (répondue, en partie, sans réponse) ; celles sans réponse sont
   **reformulées** (JSON : de nouvelles requêtes, jamais une déjà essayée) et
-  repartent au tour suivant. Arrêt : tout est couvert, `research.rounds`
-  (3), `research.deadline` (3 min) ou plus aucune requête nouvelle ; la
-  raison est publiée. Les passages sont ensuite **fusionnés** (pertinents,
+  repartent au tour suivant. Arrêt : tout est couvert, plus aucune requête
+  nouvelle, ou l'utilisateur demande de conclure ; **aucune borne par
+  défaut** (`research.rounds`, `research.deadline`,
+  `research.answer_deadline` à 0 : on va au bout de la question), la raison
+  est publiée. Les passages sont ensuite **fusionnés** (pertinents,
   puis non jugés, puis rejetés, à tour de rôle entre sous-questions) et
   l'agent du bloc 4 écrit **une** réponse citée, avec en consigne les points
   à couvrir.
@@ -1017,10 +1019,28 @@ Corrigé ensuite :
   réglage n'est pas encore mesuré en direct.
 - Relancé une 3e fois : le 2B **n'a pas marqué** la dépendance (`after` vide,
   deux sous-questions en parallèle) → réponse fausse (« un Italien »), et la
-  couverture a dit « yes ». À trancher : un planificateur plus fort (Claude,
-  Gemini), un exemple de chaîne dans le prompt du plan, ou résoudre toute
-  sous-question qui reprend un terme d'une autre ; mesurer sur les questions
-  multi-sauts du jeu d'éval.
+  couverture a dit « yes ». **Tranché (2026-12-07)** : la capacité du modèle
+  n'est pas notre problème — le générateur est le choix de l'utilisateur (le
+  2B n'est qu'un exemple de config) ; le mécanisme de dépendances reste,
+  générique.
+
+**Après validation (2026-12-07)** :
+
+- **Aucune limite par défaut** : `research.rounds = 0` (pas de borne au
+  nombre de recherches d'une sous-question), `research.deadline = "0s"`, et
+  la synthèse lit tout ce que le contexte tient (`research.answer_deadline =
+  "0s"`, son propre réglage, distinct d'`answer.deadline`). Chacune reste
+  réglable.
+- **« Arrêter et répondre »** : `POST /api/runs/{id}/conclude` (et le bouton
+  de l'UI pendant la recherche, le premier Ctrl+C de `bapsearch research`,
+  le second annule) publie `run.concluding` et termine le contexte de
+  collecte du run (`runs.Gathering`, cause `runs.ErrConcluded`) : la
+  recherche s'arrête, garde ce qu'elle a trouvé (y compris les passages déjà
+  classés d'une sous-recherche interrompue) et la synthèse s'écrit ;
+  `research.done.stopped = "asked"`. Le moment où l'utilisateur juge en
+  avoir assez est journalisé : un signal pour le modèle de décision.
+- MCP `deep_research` : champ optionnel `minutes` (conclure après ce temps),
+  aucun par défaut — un client MCP n'a pas de bouton.
 
 Le mode simple a aussi été validé en direct dans l'UI (bloc 5) : « hauteur de
 la tour Eiffel » → réponse citée en 21,9 s (premier mot à 10,0 s), couverture
@@ -1120,8 +1140,8 @@ config sans toucher au code. Les mesures sont dans les sections des blocs.
 |---|---|---|---|---|
 | 1 | Échéance de lecture `read.deadline` | 4 s | 3 s (72 % des pages), 5 s (78 %) | chaque seconde retarde d'autant le pire cas de la réponse |
 | 2 | Extracteur `read.extractor` | trafilatura | trafilatura-recall | +1 page utile sur 73 contre +22 % de bruit |
-| 3 | yandex dans les moteurs par défaut | oui | le retirer | seul moteur fiable avec google cse ; politique de confidentialité |
-| 4 | Wikipedia / Wikidata | absents | les ajouter | demandent une URL de contact (`SEARXNG_CONTACT_URL`), à toi de la donner |
+| 3 | ~~yandex dans les moteurs par défaut~~ | **tranché : retiré** (2026-12-07) | l'ajouter dans `search.engines` | il reste google cse comme seul moteur fort : quand il est limité, mwmbl, fynd et bing seuls ; duckduckgo toujours bloqué par captcha d'ici, brave répond de nouveau mais limite les rafales |
+| 4 | ~~Wikipedia / Wikidata~~ | **tranché : optionnels**, documentés (`SEARXNG_CONTACT_URL`, README, `.env.example`) | un onboarding au premier lancement (n° 27) | à l'utilisateur de donner son contact |
 | 5 | Début de la lecture `read.start` | majority | first, all | quelques centaines de ms contre des pages parasites |
 | 6 | Poids des moteurs `search.weights` | mwmbl, fynd, bing à 0,5 | poids égaux, poids mesurés | +59 % de pages utiles à 4 pages lues |
 | 7 | Classeur sans modèle `rank.cheap` | bm25 | bm25-trunc5 | trunc5 +2 hit@1 mais recule une question multi-sauts |
@@ -1135,12 +1155,14 @@ config sans toucher au code. Les mesures sont dans les sections des blocs.
 | 15 | Reformulation de la requête | absente | à mesurer | sur CPU, occupe le générateur pendant l'affinage |
 | 16 | Limites par défaut du MCP | passages affinés, sinon un par page lue | — | taille de ce que reçoit le client MCP |
 | 17 | Temps de lecture du prompt `answer.deadline` | 10 s | 5 s, 20 s, 0 (le contexte seul) | mesuré avec le 2B : 0 double le premier token (17,8 s au lieu de 8,4 s médians) pour +1 juste sur 24 |
-| 18 | Générateur conseillé sur CPU | Qwen3.5-2B | Qwen3.5-0.8B, autres | mesuré : autant de justes, même 1er token ; le 2B dit mieux « pas de réponse » (6/6 contre 4/6) et cite mieux |
+| 18 | Générateur de l'exemple de config | Qwen3.5-2B | Qwen3.5-0.8B, Claude, Gemini, autres | **le choix appartient à l'utilisateur** ; ses limites (plan multi-sauts) ne se contournent pas dans le code. Mesuré : le 2B dit mieux « pas de réponse » que le 0.8B (6/6 contre 4/6) et cite mieux |
 | 19 | Taille des passages au niveau 0 | contexte ÷ `read.sources` (2 048 tokens ici) | la dériver aussi de la vitesse de lecture | un passage de 2 048 tokens = 49 s de lecture pour le 2B ici |
-| 20 | Bornes du mode avancé `research.*` | 3 tours, 3 min, parallèle mesuré | 2 tours / 1 min ; sous-recherches une à une | temps total contre sous-questions couvertes ; pas encore mesuré sur le jeu d'éval |
+| 20 | ~~Bornes du mode avancé `research.*`~~ | **tranché : aucune** (0), parallèle mesuré ; « arrêter et répondre » à la demande | des bornes dans la config ; les changer pendant un run | aller au bout de la question |
 | 21 | Images des résultats | chargées par le navigateur depuis les sites | relayées par bapsearch, pas d'images | les sites voient l'IP du lecteur (pas le referrer : `no-referrer`) |
 | 22 | Proxy d'authentification d'exemple | Caddy + Authelia | Authentik, oauth2-proxy, Tailscale seul | tout proxy qui pose un en-tête d'utilisateur convient ; un seul documenté en détail |
 | 23 | Adaptateur Anthropic | SDK Go officiel | HTTP direct (~250 lignes) | suit l'API (version, connexion `ant`, reprises) contre +6,6 Mo et le SDK MCP imposé en v1.3 |
 | 24 | Effort de Claude | celui du modèle (medium pour Opus 5.5) | `low` par `extra_body` | latence et coût contre qualité ; non mesuré |
 | 25 | Cache de prompt Anthropic sur le début fixe (consignes + exemples) | absent | `cache_control` sur ce début | ~1 000 tokens, près du minimum cachable : gain faible pour du code en plus |
 | 26 | Refus de Claude (`stop_reason: refusal`) | erreur, avec sa catégorie | repli côté serveur (`fallbacks`, en bêta) | une réponse d'un autre modèle contre un échec franc |
+| 27 | Onboarding au premier lancement | absent (config et doc) | un assistant dans l'UI : modèles, moteurs mesurés depuis le réseau, URL de contact Wikipedia | mise en route sans lire la doc, contre du code d'UI en plus |
+| 28 | Changer les bornes du mode avancé pendant un run | non (config, `minutes` côté MCP) | des réglages modifiables depuis la vue du run | le bouton « arrêter et répondre » couvre le besoin principal |

@@ -1,6 +1,6 @@
 <script>
   import { onDestroy } from 'svelte';
-  import { Run, cancelRun, getFeedback, sendFeedback, startResearch } from '../lib/run.svelte.js';
+  import { Run, cancelRun, concludeRun, getFeedback, sendFeedback, startResearch } from '../lib/run.svelte.js';
   import Answer from './Answer.svelte';
   import Results from './Results.svelte';
   import Details from './Details.svelte';
@@ -80,6 +80,10 @@
       {run.phase}
     </span>
     {#if elapsed}<span class="muted">{elapsed}</span>{/if}
+    {#if run.running && run.kind === 'research' && !run.researchDone && !run.concluding}
+      <button type="button" class="link" onclick={() => concludeRun(id)}
+        title="arrêter de chercher et écrire la réponse avec ce qui a déjà été trouvé">arrêter et répondre</button>
+    {/if}
     {#if run.running}
       <button type="button" class="link" onclick={() => cancelRun(id)}>annuler</button>
     {/if}

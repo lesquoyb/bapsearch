@@ -247,6 +247,44 @@ func TestCancelEndpoint(t *testing.T) {
 	}
 }
 
+func TestConcludeEndpoint(t *testing.T) {
+	server, manager := setup(t)
+	started := make(chan struct{})
+	id, _ := manager.Start(context.Background(), "test", nil, func(ctx context.Context, run *runs.Run) error {
+		close(started)
+		<-runs.Gathering(ctx).Done()
+		return run.Emit("answer.done", nil)
+	})
+	<-started
+	post := func() int {
+		resp, err := http.Post(server.URL+"/api/runs/"+id+"/conclude", "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if status := post(); status != http.StatusAccepted {
+		t.Fatalf("status = %d", status)
+	}
+	stream := openStream(t, server.URL+"/api/runs/"+id+"/events", 0)
+	defer stream.close()
+	var names []string
+	for {
+		ev, ok := stream.next(t)
+		if !ok {
+			break
+		}
+		names = append(names, ev.name)
+	}
+	if got := strings.Join(names, " "); got != "run.started run.concluding answer.done run.done" {
+		t.Fatalf("events = %s", got)
+	}
+	if status := post(); status != http.StatusConflict {
+		t.Fatalf("a finished run: status = %d", status)
+	}
+}
+
 func TestBadResumePoint(t *testing.T) {
 	server, _ := setup(t)
 	resp, err := http.Get(server.URL + "/api/runs/x/events?after=abc")

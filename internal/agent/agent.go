@@ -80,11 +80,17 @@ type Agent struct {
 	gen  llm.Generator
 	text passages.Counter // the generator's tokenizer for bare text
 	cfg  Config
+	// speed is shared with the agents WithDeadline makes: one generator,
+	// one speed.
+	speed *speed
+}
 
+// speed is what is measured of the generator's prompt reading.
+type speed struct {
 	mu sync.Mutex
-	// rate is the generator's measured prompt reading speed (tokens/s, 0:
-	// not measured yet); prefix the size of the fixed start of every
-	// prompt (instructions and examples), which the server keeps cached.
+	// rate is the reading speed (tokens/s, 0: not measured yet); prefix
+	// the size of the fixed start of every prompt (instructions and
+	// examples), which the server keeps cached.
 	rate   float64
 	prefix int
 }
@@ -92,7 +98,16 @@ type Agent struct {
 // New creates an agent. text counts bare text with the generator's
 // tokenizer (openai.Generator.TextCounter).
 func New(gen llm.Generator, text passages.Counter, cfg Config) *Agent {
-	return &Agent{gen: gen, text: text, cfg: cfg}
+	return &Agent{gen: gen, text: text, cfg: cfg, speed: &speed{}}
+}
+
+// WithDeadline is the same agent with another reading-time bound (0: only
+// the context bounds the prompt), sharing what was measured of the
+// generator's speed.
+func (a *Agent) WithDeadline(d time.Duration) *Agent {
+	c := *a
+	c.cfg.Deadline = d
+	return &c
 }
 
 // Event payloads.
@@ -418,15 +433,15 @@ func Messages(question string, blocks []string) []llm.Message {
 // readingSpeed is the measured prompt reading speed (0: unknown) and the
 // size of the cached prompt start.
 func (a *Agent) readingSpeed(ctx context.Context) (float64, int) {
-	a.mu.Lock()
-	rate, prefix := a.rate, a.prefix
-	a.mu.Unlock()
+	a.speed.mu.Lock()
+	rate, prefix := a.speed.rate, a.speed.prefix
+	a.speed.mu.Unlock()
 	if prefix == 0 {
 		if count, err := a.gen.CountTokens(ctx, prefixMessages()); err == nil {
 			prefix = count.Tokens
-			a.mu.Lock()
-			a.prefix = prefix
-			a.mu.Unlock()
+			a.speed.mu.Lock()
+			a.speed.prefix = prefix
+			a.speed.mu.Unlock()
 		}
 	}
 	return rate, prefix
@@ -439,12 +454,12 @@ func (a *Agent) observe(result llm.Result) {
 		return
 	}
 	rate := float64(result.PromptProcessed) / result.PromptDuration.Seconds()
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.rate == 0 {
-		a.rate = rate
+	a.speed.mu.Lock()
+	defer a.speed.mu.Unlock()
+	if a.speed.rate == 0 {
+		a.speed.rate = rate
 	} else {
-		a.rate = (a.rate + rate) / 2
+		a.speed.rate = (a.speed.rate + rate) / 2
 	}
 }
 

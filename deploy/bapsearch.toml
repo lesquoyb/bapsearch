@@ -9,7 +9,7 @@ trusted_proxies = ["172.30.0.10"]      # Caddy's address in compose.yaml
 
 [search]
 searxng_url = "http://searxng:8080"
-engines = ["google cse", "yandex", "mwmbl", "fynd", "bing"]   # measure yours: bapsearch eval engines
+engines = ["google cse", "mwmbl", "fynd", "bing"]   # measure yours: bapsearch eval engines
 
 [models.generator]
 base_url = "http://generator:8080/v1"

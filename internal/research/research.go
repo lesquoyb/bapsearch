@@ -12,8 +12,10 @@
 // Whether a sub-question is answered is the decision model's call (a passage
 // it judges relevant), which costs no generator call; the generator plans,
 // rewrites the dependent sub-questions and the queries that failed, and
-// writes the synthesis. Searches and time are bounded, and the reason the
-// search stopped is published.
+// writes the synthesis. Nothing bounds the search by default: it goes on
+// until every sub-question is answered or no new query is left, unless the
+// user asks it to conclude (runs.Gathering) or the configuration sets a
+// number of searches or a time. The reason it stopped is published.
 package research
 
 import (
@@ -30,6 +32,7 @@ import (
 	"github.com/lesquoyb/bapsearch/internal/engine"
 	"github.com/lesquoyb/bapsearch/internal/fetch"
 	"github.com/lesquoyb/bapsearch/internal/llm"
+	"github.com/lesquoyb/bapsearch/internal/runs"
 )
 
 // Event types.
@@ -61,6 +64,7 @@ const (
 	StopCovered = "covered"      // every sub-question is answered (or cannot be judged)
 	StopRounds  = "rounds"       // a sub-question left unanswered was searched research.rounds times
 	StopTime    = "deadline"     // research.deadline was reached
+	StopAsked   = "asked"        // the user asked to conclude with what was found
 	StopNoQuery = "no new query" // the generator found no query not tried yet
 )
 
@@ -75,12 +79,12 @@ type Input struct {
 // Config bounds the search.
 type Config struct {
 	// Rounds is the most searches of one sub-question: its first query,
-	// then new ones while it is not answered. A sub-question waiting for
-	// another's answer is searched after it, so a research takes as many
-	// rounds as its longest chain needs.
+	// then new ones while it is not answered (0: no bound). A sub-question
+	// waiting for another's answer is searched after it, so a research
+	// takes as many rounds as its longest chain needs.
 	Rounds int
-	// Deadline bounds planning and searching (not the synthesis, which has
-	// its own answer.deadline).
+	// Deadline bounds planning and searching (0: no bound; the synthesis
+	// has its own bound, in the Answerer).
 	Deadline time.Duration
 	// Parallel is how many sub-questions are searched at once (0: as many as
 	// the refining model scores at once, since ranking is the bottleneck).
@@ -216,10 +220,8 @@ type pooled struct {
 func (r *Researcher) Run(ctx context.Context, run engine.Emitter, in Input) error {
 	start := time.Now()
 	rounds := r.cfg.Rounds
-	if rounds <= 0 {
-		rounds = 1
-	}
-	searchCtx := ctx
+	// Searching ends early when the user asks to conclude.
+	searchCtx := runs.Gathering(ctx)
 	if r.cfg.Deadline > 0 {
 		var cancel context.CancelFunc
 		searchCtx, cancel = context.WithTimeout(ctx, r.cfg.Deadline)
@@ -245,8 +247,8 @@ func (r *Researcher) Run(ctx context.Context, run engine.Emitter, in Input) erro
 	done := Done{}
 	for round := 0; ; {
 		if todo := st.pending(); len(todo) > 0 {
-			if round > 0 && searchCtx.Err() != nil {
-				done.Stopped = StopTime
+			if searchCtx.Err() != nil {
+				done.Stopped = stopCause(searchCtx)
 				break
 			}
 			round++
@@ -268,7 +270,7 @@ func (r *Researcher) Run(ctx context.Context, run engine.Emitter, in Input) erro
 			break
 		}
 		if searchCtx.Err() != nil {
-			done.Stopped = StopTime
+			done.Stopped = stopCause(searchCtx)
 			break
 		}
 		if len(resolve) > 0 {
@@ -296,6 +298,14 @@ func (r *Researcher) Run(ctx context.Context, run engine.Emitter, in Input) erro
 	done.DurationMS = time.Since(start).Milliseconds()
 	run.Emit(EventDone, done)
 	return r.answer.Answer(ctx, run, synthesisQuestion(in.Query, st.subs), found)
+}
+
+// stopCause says why searchCtx ended: the user's request or the deadline.
+func stopCause(searchCtx context.Context) string {
+	if errors.Is(context.Cause(searchCtx), runs.ErrConcluded) {
+		return StopAsked
+	}
+	return StopTime
 }
 
 // synthesisQuestion is the question the answer is written for: the user's,
@@ -335,6 +345,9 @@ func (r *Researcher) searchRound(ctx context.Context, run engine.Emitter, in Inp
 				return
 			}
 			defer func() { <-slots }()
+			if ctx.Err() != nil {
+				return // stopped while waiting for a slot: not searched
+			}
 			r.searchOne(ctx, run, in, session, st, i, round)
 		}()
 	}
@@ -433,9 +446,10 @@ func (st *state) next(rounds int) (resolve, rewrite []int) {
 	return resolve, rewrite
 }
 
-// searchable: unanswered, with searches left and a chance of a new query.
+// searchable: unanswered, with searches left (rounds 0: no bound) and a
+// chance of a new query.
 func (st *state) searchable(s *Subquestion, rounds int) bool {
-	return s.State == StateUnanswered && len(s.Queries) < rounds && !s.stuck
+	return s.State == StateUnanswered && (rounds <= 0 || len(s.Queries) < rounds) && !s.stuck
 }
 
 // settled reports whether none of the sub-questions ids will be searched
@@ -465,7 +479,7 @@ func (st *state) stopped(rounds int) string {
 		if s.State != StateUnanswered {
 			continue
 		}
-		if len(s.Queries) >= rounds {
+		if rounds > 0 && len(s.Queries) >= rounds {
 			return StopRounds
 		}
 		reason = StopNoQuery

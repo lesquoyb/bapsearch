@@ -36,8 +36,10 @@ type Deps struct {
 	// Research starts an advanced-mode run (nil: no deep_research tool).
 	Research func(ctx context.Context, in research.Input) (string, error)
 	Bus      *events.Bus
-	// Cancel cancels a run (when the client gives up).
-	Cancel func(runID string) bool
+	// Cancel cancels a run (when the client gives up); Conclude asks it to
+	// answer with what it found (deep_research's minutes).
+	Cancel   func(runID string) bool
+	Conclude func(runID string) bool
 	// Sources is how many pages a search reads (read.sources): the default
 	// number of results and, without a refining model, of passages returned.
 	Sources int
@@ -70,8 +72,9 @@ func New(d Deps, version string) *mcp.Server {
 		mcp.AddTool(server, &mcp.Tool{
 			Name: "deep_research",
 			Description: "Research a question in depth: it is broken into sub-questions, each is searched (again with new words " +
-				"when the pages found do not answer it), then one answer citing the sources is written. Takes minutes; " +
-				"use it for questions with several parts, or when answer says the pages do not answer.",
+				"when the pages found do not answer it), then one answer citing the sources is written. It goes on until every " +
+				"part is answered, which can take long: minutes stops the searching after that long and writes the answer " +
+				"from what was found. Use it for questions with several parts, or when answer says the pages do not answer.",
 		}, t.deepResearch)
 	}
 	return server
@@ -382,10 +385,24 @@ func (t tools) answer(ctx context.Context, req *mcp.CallToolRequest, in AnswerIn
 	return nil, out, err
 }
 
-func (t tools) deepResearch(ctx context.Context, req *mcp.CallToolRequest, in AnswerInput) (*mcp.CallToolResult, AnswerOutput, error) {
+// ResearchInput is deep_research's input.
+type ResearchInput struct {
+	Query    string  `json:"query" jsonschema:"the question"`
+	Language string  `json:"language,omitempty" jsonschema:"search language such as fr or en-US (default: the server's)"`
+	Minutes  float64 `json:"minutes,omitempty" jsonschema:"stop searching after this many minutes and answer from what was found (default: no bound, the search goes to the end)"`
+}
+
+func (t tools) deepResearch(ctx context.Context, req *mcp.CallToolRequest, in ResearchInput) (*mcp.CallToolResult, AnswerOutput, error) {
+	if in.Minutes < 0 {
+		return nil, AnswerOutput{}, errors.New("minutes must not be negative")
+	}
 	runID, err := t.d.Research(ctx, research.Input{Query: in.Query, Language: in.Language})
 	if err != nil {
 		return nil, AnswerOutput{}, err
+	}
+	if in.Minutes > 0 && t.d.Conclude != nil {
+		timer := time.AfterFunc(time.Duration(in.Minutes*float64(time.Minute)), func() { t.d.Conclude(runID) })
+		defer timer.Stop()
 	}
 	out, err := t.collectAnswer(ctx, req, runID)
 	return nil, out, err
