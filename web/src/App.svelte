@@ -17,6 +17,7 @@
   let starting = $state(false);
   let error = $state('');
   let showHistory = $state(false);
+  let optionsOpen = $state(false);
 
   $effect(() => localStorage.setItem('bapsearch.answer', String(answer)));
   $effect(() => localStorage.setItem('bapsearch.language', language));
@@ -31,6 +32,7 @@
     event.preventDefault();
     const q = query.trim();
     if (!q || starting) return;
+    optionsOpen = false;
     starting = true;
     error = '';
     try {
@@ -60,47 +62,14 @@
 
 <svelte:window onhashchange={onHashChange} />
 
-<header class:home={!runId}>
-  <a class="brand" href="#/" onclick={() => (query = '')}>bapsearch</a>
-  <form onsubmit={submit} role="search">
-    <input
-      type="search"
-      name="q"
-      bind:value={query}
-      placeholder="Rechercher, ou poser une question"
-      autocomplete="off"
-      aria-label="Recherche"
-    />
-    <button type="submit" disabled={starting || !query.trim()}>{answer ? 'Demander' : 'Chercher'}</button>
-    <div class="options">
-      <label title="Écrire une réponse citée à partir des pages lues">
-        <input type="checkbox" bind:checked={answer} /> réponse citée
-      </label>
-      <label>
-        langue
-        <select bind:value={language} aria-label="Langue des résultats">
-          <option value="">par défaut</option>
-          <option value="fr">français</option>
-          <option value="en">anglais</option>
-          <option value="auto">automatique</option>
-        </select>
-      </label>
-      <button type="button" class="link" onclick={() => (showHistory = !showHistory)} aria-expanded={showHistory}>
-        historique
-      </button>
-    </div>
-  </form>
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
+<header class="app-header" class:home={!runId}>
+  <a class="brand" href="#/" onclick={() => (query = '')} aria-label="bapsearch — Nouvelle recherche"><img src="/logo.png" alt="" width="614" height="614" /><span>bapsearch</span></a>
+  <form onsubmit={submit} role="search"><label class="query-field"><span class="sr-only">Recherche</span><input type="search" name="q" bind:value={query} placeholder="Rechercher, ou poser une question" autocomplete="off" /></label><button class="search-submit" type="submit" disabled={starting || !query.trim()}><span>{starting ? 'Recherche…' : 'Chercher'}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6" /></svg></button></form>
+  <div class="header-tools"><button class="link history-trigger" type="button" onclick={() => (showHistory = !showHistory)} aria-expanded={showHistory}>Historique</button><details class="toolbar-options" bind:open={optionsOpen}><summary><span class="desktop-label">Options</span><span class="mobile-label">Menu</span></summary><div class="options"><label><input type="checkbox" bind:checked={answer} /> Réponse citée</label><label>Langue<select bind:value={language}><option value="">Par défaut</option><option value="fr">Français</option><option value="en">Anglais</option><option value="auto">Automatique</option></select></label><button class="link mobile-history" type="button" onclick={() => { optionsOpen = false; showHistory = true; }}>Historique des recherches</button></div></details></div>
+  {#if error}<p class="error header-error" role="alert">{error}</p>{/if}
 </header>
-
-{#if showHistory}
-  <History onopen={openRun} onclose={() => (showHistory = false)} />
-{/if}
-
+{#if showHistory}<History onopen={openRun} onclose={() => (showHistory = false)} />{/if}
 <main>
-  {#if runId}
-    {#key runId}
-      <RunView id={runId} {onInput} onopen={openRun} />
-    {/key}
-  {/if}
+  {#if runId}{#key runId}<RunView id={runId} {onInput} onopen={openRun} />{/key}
+  {:else}<section class="home-intro"><h1>Rechercher, ou poser une question.</h1><p>Les résultats d’abord. Une réponse citée à partir des pages lues.</p><button type="button" class="link" onclick={() => (showHistory = true)}>Retrouver une recherche</button></section>{/if}
 </main>

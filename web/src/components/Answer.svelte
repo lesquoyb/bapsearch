@@ -1,7 +1,7 @@
 <script>
   import { render } from '../lib/markdown.js';
 
-  let { run, feedback, give, opened } = $props();
+  let { run, feedback, give, opened, onselect, prefix = 'answer' } = $props();
 
   const html = $derived(render(run.answer, run.sourcesByN));
   const cited = $derived(new Set(run.cited));
@@ -15,7 +15,8 @@
     event.preventDefault();
     const n = Number(link.dataset.n);
     highlighted = n;
-    document.getElementById(`source-${n}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    if (onselect) { onselect(n); return; }
+    document.getElementById(`${prefix}-source-${n}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
   function host(url) {
@@ -73,17 +74,17 @@
           premier mot {(run.answerDone.first_token_ms / 1000).toFixed(1)} s · réponse {(run.answerDone.duration_ms / 1000).toFixed(1)} s
         </span>
         <span class="thumbs" role="group" aria-label="Avis sur la réponse">
-          <button type="button" class:on={feedback.answer === 1} aria-pressed={feedback.answer === 1} onclick={() => give({ target: 'answer', value: 1 })} title="Bonne réponse">👍</button>
-          <button type="button" class:on={feedback.answer === -1} aria-pressed={feedback.answer === -1} onclick={() => give({ target: 'answer', value: -1 })} title="Mauvaise réponse">👎</button>
+          <button type="button" class:on={feedback.answer === 1} aria-pressed={feedback.answer === 1} onclick={() => give({ target: 'answer', value: 1 })} title="Bonne réponse">Utile</button>
+          <button type="button" class:on={feedback.answer === -1} aria-pressed={feedback.answer === -1} onclick={() => give({ target: 'answer', value: -1 })} title="Mauvaise réponse">Inutile</button>
         </span>
       {/if}
     </footer>
   {/if}
 
   {#if run.budget?.sources?.length}
-    <ol class="sources">
+    <details class="answer-sources"><summary>Sources de la synthèse ({run.budget.sources.length})</summary><ol class="sources">
       {#each run.budget.sources as s (s.n)}
-        <li id="source-{s.n}" class:cited={cited.has(s.n)} class:highlighted={highlighted === s.n}>
+        <li id="{prefix}-source-{s.n}" class:cited={cited.has(s.n)} class:highlighted={highlighted === s.n}>
           <span class="n">{s.n}</span>
           <div>
             <a href={s.url} target="_blank" rel="noopener noreferrer" onclick={() => opened(s.url)}>{s.title || host(s.url)}</a>
@@ -97,6 +98,6 @@
           </span>
         </li>
       {/each}
-    </ol>
+    </ol></details>
   {/if}
 </article>

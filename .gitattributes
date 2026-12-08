@@ -2,3 +2,6 @@
 
 # Shell scripts must always use LF
 *.sh text eol=lf
+
+# Generated bundles may contain significant trailing whitespace in template literals.
+internal/ui/dist/assets/*.js whitespace=-blank-at-eol

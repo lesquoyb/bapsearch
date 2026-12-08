@@ -1,5 +1,6 @@
 <script>
-  import { onDestroy } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
+  import { summaryState } from '../lib/presentation.js';
   import { Run, cancelRun, concludeRun, getFeedback, reformulationReason, sendFeedback, startResearch } from '../lib/run.svelte.js';
   import Answer from './Answer.svelte';
   import Results from './Results.svelte';
@@ -22,7 +23,7 @@
   // svelte-ignore state_referenced_locally
   getFeedback(id).then((list) => {
     for (const f of list) feedback[feedbackKey(f)] = f.value;
-  });
+  }).catch((e) => { feedbackError = `Historique des avis indisponible : ${e.message}`; });
 
   function feedbackKey(f) {
     if (f.target === 'answer') return 'answer';
@@ -72,10 +73,47 @@
     if (!end) return '';
     return `${((end - new Date(run.started)) / 1000).toFixed(1)} s`;
   });
+  let selectedKey = $state('');
+  let selectedRef = $state(null);
+  let mobileSummaryOpen = $state(false);
+  let passageElement;
+  const wantsAnswer = $derived(Boolean(run.input.answer || run.kind === 'research'));
+  const summary = $derived(summaryState(run));
+  const selected = $derived.by(() => {
+    if (selectedKey) return run.passages[selectedKey] || selectedRef;
+    const source = run.budget?.sources?.[0];
+    if (source && run.passages[`${source.index}@${source.url}`]) return run.passages[`${source.index}@${source.url}`];
+    return run.ranked.find((p) => p.passage)?.passage || Object.values(run.passages)[0];
+  });
+  const selectedSource = $derived(run.budget?.sources?.find((s) => s.url === selected?.url && s.index === selected?.index));
+  async function selectPassage(p) {
+    if (!p) return;
+    selectedRef = p;
+    selectedKey = `${p.index}@${p.url}`;
+    if (window.matchMedia('(max-width: 780px)').matches) {
+      mobileSummaryOpen = false;
+      await tick();
+      passageElement?.scrollIntoView({ block: 'start', behavior: 'instant' });
+      passageElement?.focus({ preventScroll: true });
+    }
+  }
+  function selectCitation(n) { selectPassage(run.sourcesByN[n]); }
 </script>
 
-<section class="run" aria-busy={run.running}>
-  <div class="status">
+<section class="run">
+  {#if wantsAnswer}
+    <details class="mobile-summary" bind:open={mobileSummaryOpen} data-state={summary.state}>
+      <summary aria-label={`${summary.label} — ${mobileSummaryOpen ? 'Replier' : 'Déplier'}`}><span class="summary-state" role="status" aria-live="polite">{summary.label}</span><span class="summary-toggle">{mobileSummaryOpen ? 'Replier' : run.answer ? 'Lire' : 'Voir'}</span></summary>
+      <div class="mobile-answer"><Answer {run} {feedback} {give} {opened} onselect={selectCitation} prefix="mobile" />
+        {#if run.error}<p class="error">{run.error}</p>{/if}
+        {#if run.unanswered && !run.running}<button type="button" onclick={research}>Recherche approfondie</button>{#if researchError}<p class="error">{researchError}</p>{/if}{/if}
+      </div>
+    </details>
+  {/if}
+  <div class="workspace">
+    <section class="results-pane" aria-label="Résultats de recherche">
+      <div class="results-heading"><h1>Résultats de recherche</h1><span>{run.results.length} résultat{run.results.length !== 1 ? 's' : ''}</span></div>
+  <div class="status" class:finished={!run.running && !run.error}>
     <span class="phase" class:busy={run.running} class:bad={run.status === 'failed' || run.status === 'lost'}>
       {run.phase}
     </span>
@@ -113,10 +151,18 @@
     <Research {run} />
   {/if}
 
-  {#if run.input.answer || run.kind === 'research'}
-    <Answer {run} {feedback} {give} {opened} />
-  {/if}
-
+      <Results {run} {feedback} {give} {opened} {selected} onselect={selectPassage} />
+      <Details {run} {feedback} {give} />
+      {#if feedbackError}<p class="error" role="alert">{feedbackError}</p>{/if}
+    </section>
+    <aside class="reading" bind:this={passageElement} tabindex="-1" aria-label="Passage sélectionné">
+      <h2 class="reading-heading">Passage sélectionné</h2>
+      {#if selected}
+        <article class="selected-passage"><h3>{selected.title || selected.url}</h3><div class="passage-origin">{#if selectedSource}<span class="source-number">{selectedSource.n}</span>{/if}<a href={selected.url} target="_blank" rel="noopener noreferrer" onclick={() => opened(selected.url)}>{new URL(selected.url).hostname}</a></div>
+        {#if selected.section?.length}<p class="muted small">{selected.section.join(' › ')}</p>{/if}{#if selected.body}<blockquote>{selected.body}</blockquote>{:else}<p class="passage-placeholder">Le texte de ce passage n’est pas disponible dans le journal.</p>{/if}
+        <span class="thumbs small" role="group" aria-label="Ce passage est-il utile ?"><button type="button" class:on={feedback[`passage:${selected.index}@${selected.url}`] === 1} onclick={() => give({ target: 'passage', url: selected.url, index: selected.index, value: 1 })}>Utile</button><button type="button" class:on={feedback[`passage:${selected.index}@${selected.url}`] === -1} onclick={() => give({ target: 'passage', url: selected.url, index: selected.index, value: -1 })}>Inutile</button></span></article>
+      {:else}<p class="passage-placeholder">{run.running ? 'Les passages apparaîtront après la lecture des premières pages.' : 'Aucun passage disponible. Les résultats restent consultables.'}</p>{/if}
+      {#if wantsAnswer}<section class="desktop-answer"><h2>Synthèse citée</h2><Answer {run} {feedback} {give} {opened} onselect={selectCitation} prefix="desktop" />
   {#if run.unanswered && run.kind === 'search' && !run.running}
     <aside class="offer">
       <p>
@@ -134,8 +180,9 @@
     </aside>
   {/if}
 
-  {#if feedbackError}<p class="error">{feedbackError}</p>{/if}
 
-  <Results {run} {feedback} {give} {opened} />
-  <Details {run} {feedback} {give} />
+
+</section>{/if}
+    </aside>
+  </div>
 </section>

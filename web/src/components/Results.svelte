@@ -1,5 +1,8 @@
 <script>
-  let { run, feedback, give, opened } = $props();
+  import { pagePassages } from '../lib/presentation.js';
+  let { run, feedback, give, opened, selected, onselect } = $props();
+
+  let expanded = $state({});
 
   const pageLabel = {
     fetching: 'lecture…',
@@ -53,24 +56,19 @@
   <ol class="results">
     {#each run.results as r (r.url)}
       {@const page = run.pages[r.url]}
-      <li>
-        <div class="result-head">
-          <a href={r.url} target="_blank" rel="noopener noreferrer" onclick={() => opened(r.url)}>{r.title || r.url}</a>
-          {#if page}
-            <span class="page-state {page.state}" title={page.error || ''}>{pageLabel[page.state] || page.state}</span>
-          {/if}
+      {@const passages = pagePassages(run, r.url)}
+      {@const source = run.budget?.sources?.find((s) => s.url === r.url)}
+      <li class:active={selected?.url === r.url}>
+        <button class="result-reference" type="button" disabled={!passages.length} aria-label={source ? `Afficher la source ${source.n}` : 'Afficher un passage de cette page'} onclick={() => onselect(source || passages[0])}>{source?.n || '—'}</button>
+        <div class="result-content">
+          <div class="source-meta"><span>{host(r.url)}</span>{#if page}<span class="page-state {page.state}" title={page.error || ''}>{pageLabel[page.state] || page.state}</span>{/if}</div>
+          <h2><a href={r.url} target="_blank" rel="noopener noreferrer" onclick={() => opened(r.url)}>{r.title || r.url}</a></h2>
+          {#if r.snippet}<p class="snippet">{r.snippet}</p>{/if}
+          {#if passages.length}<details class="inline-passages" ontoggle={(e) => (expanded[r.url] = e.currentTarget.open)}><summary>Lire les passages ({passages.length})</summary>{#if expanded[r.url]}{#each passages as p (p.index)}<div class="inline-passage"><p>{p.body}</p><button class="link" type="button" onclick={() => onselect(p)}>Examiner ce passage</button></div>{/each}{/if}</details>{/if}
+          <details class="result-feedback"><summary>Avis et provenance</summary><div class="result-actions"><span class="thumbs small" role="group" aria-label="Ce résultat est-il utile ?"><button type="button" class:on={feedback[`source:${r.url}`] === 1} aria-pressed={feedback[`source:${r.url}`] === 1} onclick={() => give({ target: 'source', url: r.url, value: 1 })}>Utile</button><button type="button" class:on={feedback[`source:${r.url}`] === -1} aria-pressed={feedback[`source:${r.url}`] === -1} onclick={() => give({ target: 'source', url: r.url, value: -1 })}>Inutile</button></span><span class="result-engines">{r.engines?.join(', ')}{#if r.published} · {new Date(r.published).toLocaleDateString()}{/if}</span></div></details>
         </div>
-        <div class="muted small">
-          {host(r.url)} · {r.engines.join(', ')}{#if r.published} · {new Date(r.published).toLocaleDateString()}{/if}
-        </div>
-        {#if r.snippet}<p class="snippet">{r.snippet}</p>{/if}
-        <span class="thumbs small" role="group" aria-label="Ce résultat est-il utile ?">
-          <button type="button" class:on={feedback[`source:${r.url}`] === 1} onclick={() => give({ target: 'source', url: r.url, value: 1 })}>utile</button>
-          <button type="button" class:on={feedback[`source:${r.url}`] === -1} onclick={() => give({ target: 'source', url: r.url, value: -1 })}>inutile</button>
-        </span>
       </li>
     {/each}
   </ol>
-{:else if run.resultsDone}
-  <p class="muted">Aucun résultat.</p>
-{/if}
+{:else if run.resultsDone}<p class="empty">Aucun résultat. Essayez une autre formulation.</p>
+{:else}<p class="empty" role="status">Recherche des premières sources…</p>{/if}
