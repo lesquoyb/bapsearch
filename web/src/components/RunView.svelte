@@ -76,7 +76,7 @@
   let selectedKey = $state('');
   let selectedRef = $state(null);
   let mobileSummaryOpen = $state(false);
-  let passageElement;
+  let resultsComponent;
   const wantsAnswer = $derived(Boolean(run.input.answer || run.kind === 'research'));
   const summary = $derived(summaryState(run));
   const selected = $derived.by(() => {
@@ -90,11 +90,10 @@
     if (!p) return;
     selectedRef = p;
     selectedKey = `${p.index}@${p.url}`;
-    if (window.matchMedia('(max-width: 780px)').matches) {
+    if (window.matchMedia('(max-width: 950px)').matches) {
       mobileSummaryOpen = false;
       await tick();
-      passageElement?.scrollIntoView({ block: 'start', behavior: 'instant' });
-      passageElement?.focus({ preventScroll: true });
+      await resultsComponent?.reveal(p);
     }
   }
   function selectCitation(n) { selectPassage(run.sourcesByN[n]); }
@@ -151,15 +150,16 @@
     <Research {run} />
   {/if}
 
-      <Results {run} {feedback} {give} {opened} {selected} onselect={selectPassage} />
+      <Results bind:this={resultsComponent} {run} {feedback} {give} {opened} {selected} onselect={selectPassage} />
       <Details {run} {feedback} {give} />
       {#if feedbackError}<p class="error" role="alert">{feedbackError}</p>{/if}
     </section>
-    <aside class="reading" bind:this={passageElement} tabindex="-1" aria-label="Passage sélectionné">
+    <aside class="reading" aria-label="Passage sélectionné"><div class="reading-inner">
       <h2 class="reading-heading">Passage sélectionné</h2>
       {#if selected}
         <article class="selected-passage"><h3>{selected.title || selected.url}</h3><div class="passage-origin">{#if selectedSource}<span class="source-number">{selectedSource.n}</span>{/if}<a href={selected.url} target="_blank" rel="noopener noreferrer" onclick={() => opened(selected.url)}>{new URL(selected.url).hostname}</a></div>
-        {#if selected.section?.length}<p class="muted small">{selected.section.join(' › ')}</p>{/if}{#if selected.body}<blockquote>{selected.body}</blockquote>{:else}<p class="passage-placeholder">Le texte de ce passage n’est pas disponible dans le journal.</p>{/if}
+        {#if selected.section?.length}<p class="muted small">{selected.section.join(' › ')}</p>{/if}{#if selected.body}<!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard users must be able to scroll this bounded text) -->
+        <blockquote role="region" tabindex="0" aria-label="Texte du passage sélectionné">{selected.body}</blockquote>{:else}<p class="passage-placeholder">Le texte de ce passage n’est pas disponible dans le journal.</p>{/if}
         <span class="thumbs small" role="group" aria-label="Ce passage est-il utile ?"><button type="button" class:on={feedback[`passage:${selected.index}@${selected.url}`] === 1} onclick={() => give({ target: 'passage', url: selected.url, index: selected.index, value: 1 })}>Utile</button><button type="button" class:on={feedback[`passage:${selected.index}@${selected.url}`] === -1} onclick={() => give({ target: 'passage', url: selected.url, index: selected.index, value: -1 })}>Inutile</button></span></article>
       {:else}<p class="passage-placeholder">{run.running ? 'Les passages apparaîtront après la lecture des premières pages.' : 'Aucun passage disponible. Les résultats restent consultables.'}</p>{/if}
       {#if wantsAnswer}<section class="desktop-answer"><h2>Synthèse citée</h2><Answer {run} {feedback} {give} {opened} onselect={selectCitation} prefix="desktop" />
@@ -183,6 +183,6 @@
 
 
 </section>{/if}
-    </aside>
+    </div></aside>
   </div>
 </section>

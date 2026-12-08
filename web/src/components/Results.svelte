@@ -1,8 +1,25 @@
 <script>
+  import { tick } from 'svelte';
   import { pagePassages } from '../lib/presentation.js';
   let { run, feedback, give, opened, selected, onselect } = $props();
 
   let expanded = $state({});
+  const passageNodes = new Map();
+  const disclosureNodes = new Map();
+  function register(node, { map, key }) {
+    map.set(key, node);
+    return { destroy() { map.delete(key); } };
+  }
+  export async function reveal(p) {
+    const disclosure = disclosureNodes.get(p.url);
+    if (!disclosure) return;
+    expanded[p.url] = true;
+    disclosure.open = true;
+    await tick();
+    const node = passageNodes.get(`${p.index}@${p.url}`) || disclosure;
+    node.scrollIntoView({ block: 'start', behavior: 'instant' });
+    node.focus({ preventScroll: true });
+  }
 
   const pageLabel = {
     fetching: 'lecture…',
@@ -64,7 +81,7 @@
           <div class="source-meta"><span>{host(r.url)}</span>{#if page}<span class="page-state {page.state}" title={page.error || ''}>{pageLabel[page.state] || page.state}</span>{/if}</div>
           <h2><a href={r.url} target="_blank" rel="noopener noreferrer" onclick={() => opened(r.url)}>{r.title || r.url}</a></h2>
           {#if r.snippet}<p class="snippet">{r.snippet}</p>{/if}
-          {#if passages.length}<details class="inline-passages" ontoggle={(e) => (expanded[r.url] = e.currentTarget.open)}><summary>Lire les passages ({passages.length})</summary>{#if expanded[r.url]}{#each passages as p (p.index)}<div class="inline-passage"><p>{p.body}</p><button class="link" type="button" onclick={() => onselect(p)}>Examiner ce passage</button></div>{/each}{/if}</details>{/if}
+          {#if passages.length}<details use:register={{ map: disclosureNodes, key: r.url }} class="inline-passages" tabindex="-1" ontoggle={(e) => (expanded[r.url] = e.currentTarget.open)}><summary>Lire les passages ({passages.length})</summary>{#if expanded[r.url]}{#each passages as p (p.index)}<div use:register={{ map: passageNodes, key: `${p.index}@${p.url}` }} class="inline-passage" class:chosen={selected?.url === p.url && selected?.index === p.index} tabindex="-1"><p>{p.body}</p><button class="link" type="button" onclick={() => onselect(p)}>Examiner ce passage</button></div>{/each}{/if}</details>{/if}
           <details class="result-feedback"><summary>Avis et provenance</summary><div class="result-actions"><span class="thumbs small" role="group" aria-label="Ce résultat est-il utile ?"><button type="button" class:on={feedback[`source:${r.url}`] === 1} aria-pressed={feedback[`source:${r.url}`] === 1} onclick={() => give({ target: 'source', url: r.url, value: 1 })}>Utile</button><button type="button" class:on={feedback[`source:${r.url}`] === -1} aria-pressed={feedback[`source:${r.url}`] === -1} onclick={() => give({ target: 'source', url: r.url, value: -1 })}>Inutile</button></span><span class="result-engines">{r.engines?.join(', ')}{#if r.published} · {new Date(r.published).toLocaleDateString()}{/if}</span></div></details>
         </div>
       </li>

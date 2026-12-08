@@ -1,0 +1,1130 @@
+{
+ "start": "2026-12-08T16:45:33.275Z",
+ "round": 1,
+ "idle": 0,
+ "errors": 0,
+ "status": "fail",
+ "history": [
+  {
+   "at": "2026-12-08T16:52:49.467Z",
+   "mode": "manual",
+   "status": "fail",
+   "fails": 28,
+   "round": 1,
+   "reused": false,
+   "stopHookActive": false
+  },
+  {
+   "at": "2026-12-08T16:54:00.668Z",
+   "mode": "manual",
+   "status": "fail",
+   "fails": 28,
+   "round": 1,
+   "reused": true,
+   "stopHookActive": false
+  }
+ ],
+ "max": 3,
+ "marker": {
+  "page": null,
+  "url": "http://127.0.0.1:4188/#/run/ready",
+  "root": null,
+  "kind": "software",
+  "category": "moteur de recherche",
+  "primary": "Chercher",
+  "rounds": 3,
+  "start": "2026-12-08T16:45:33.275Z",
+  "by": "gate.mjs --start"
+ },
+ "manual": true,
+ "roundKey": "a9d8adbd2aa7e546:da39a3ee",
+ "roundFree": false,
+ "idleFree": false,
+ "blockKey": null,
+ "fp": "a9d8adbd2aa7e546",
+ "page": "http://127.0.0.1:4188/#/run/ready",
+ "found": {
+  "fails": [
+   {
+    "check": "placeholder",
+    "where": "li:nth-of-type(4) > div.result-content > div.source-meta > span:nth-of-type(1) \"example.invalid\"",
+    "msg": "a stand-in contact printed on the page (\"example.invalid\"): no visitor can use it",
+    "fix": "print the real address and number, or a form or a button that names the action: never an example.com address or a number of zeros",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "placeholder"
+    ],
+    "wheres": [
+     "li:nth-of-type(4) > div.result-content > div.source-meta > span:nth-of-type(1) \"example.invalid\""
+    ]
+   },
+   {
+    "check": "text-only",
+    "where": "main#main-content > section.run \"Résultats de recherche\"",
+    "msg": "the quote section is only text: no picture, icon, mock or effect in it",
+    "fix": "give the section a visual: a photograph that fits, the real icons, or a UI fragment on a ground",
+    "widths": [
+     1440,
+     390
+    ],
+    "from": "consistency",
+    "ids": [
+     "text-only"
+    ],
+    "wheres": [
+     "main#main-content > section.run \"Résultats de recherche\""
+    ]
+   },
+   {
+    "check": "button-styles",
+    "where": "(one screen)",
+    "msg": "3 button styles on one screen: square, outline #cbc8b6 (\"Utile\"); square, fill #20251f (\"Chercher\"); square, fill #edcd49 (\"Restic — documentation\"); the odd one out: \"Restic — documentation\"",
+    "fix": "one primary and one secondary button: one shape, one height per size, one label size",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "button-styles"
+    ],
+    "wheres": [
+     "(one screen)"
+    ]
+   },
+   {
+    "check": "button-styles",
+    "where": "(the page)",
+    "msg": "3 button styles on the page: square, fill #20251f x1 (\"Chercher\"); square, fill #edcd49 x1 (\"Restic — documentation\"); square, outline #cbc8b6 x2 (\"Utile\")",
+    "fix": "one primary and one secondary button: one shape, one height per size, one label size",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "button-styles"
+    ],
+    "wheres": [
+     "(the page)"
+    ]
+   },
+   {
+    "check": "copy-actions",
+    "where": "section.results-pane > ol.results > li:nth-of-type(2) > button.result-reference \"2\"",
+    "msg": "8 actions in the hero (\"1\", \"Restic — documentation\", \"2\", \"3\", \"—\", \"Utile\", \"Inutile\", \"Recherche approfondie\"); at most 2",
+    "fix": "few actions, one wording: at most 2 in the hero, the main action word for word in nav, hero and close",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "copy-actions"
+    ],
+    "wheres": [
+     "section.results-pane > ol.results > li:nth-of-type(2) > button.result-reference \"2\""
+    ]
+   },
+   {
+    "check": "heading-scale",
+    "where": "aside.reading > div.reading-inner > article.selected-passage > h3 \"Restic — documentation\"",
+    "msg": "an h3 at 25px, as large as the smallest h2 (15px) or larger",
+    "fix": "size headings by level: the h1 largest, one size per level, each level below the one above",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "heading-scale"
+    ],
+    "wheres": [
+     "aside.reading > div.reading-inner > article.selected-passage > h3 \"Restic — documentation\""
+    ]
+   },
+   {
+    "check": "heading-scale",
+    "where": "ol.results > li.active > div.result-content > h2 \"Restic — documentation\"",
+    "msg": "h2 headings in 3 sizes, 15px (\"Synthèse citée\") to 25px (x1.67)",
+    "fix": "size headings by level: the h1 largest, one size per level, each level below the one above",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "heading-scale"
+    ],
+    "wheres": [
+     "ol.results > li.active > div.result-content > h2 \"Restic — documentation\""
+    ]
+   },
+   {
+    "check": "off-grid",
+    "where": "div.workspace > section.results-pane > details.details > summary \"Détails\"",
+    "msg": "left edge at 46px, 14px off the page margin at 32px (6 elements, like button.result-reference)",
+    "fix": "move it onto the page margin, or the column edge its section uses",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "off-grid"
+    ],
+    "wheres": [
+     "div.workspace > section.results-pane > details.details > summary \"Détails\""
+    ]
+   },
+   {
+    "check": "links",
+    "where": "div#app > header.app-header > a.brand \"bapsearch\"",
+    "msg": "\"bapsearch\" goes to #/, which is not on this page",
+    "fix": "point every link at a real section, page or file",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "links"
+    ],
+    "wheres": [
+     "div#app > header.app-header > a.brand \"bapsearch\""
+    ]
+   },
+   {
+    "check": "links",
+    "where": "div.markdown > p:nth-of-type(1) > span.cites > a.cite \"1\"",
+    "msg": "\"1\" goes to #source-1, which is not on this page",
+    "fix": "point every link at a real section, page or file",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "links"
+    ],
+    "wheres": [
+     "div.markdown > p:nth-of-type(1) > span.cites > a.cite \"1\""
+    ]
+   },
+   {
+    "check": "links",
+    "where": "div.markdown > p:nth-of-type(2) > span.cites > a.cite \"2\"",
+    "msg": "\"2\" goes to #source-2, which is not on this page",
+    "fix": "point every link at a real section, page or file",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "links"
+    ],
+    "wheres": [
+     "div.markdown > p:nth-of-type(2) > span.cites > a.cite \"2\""
+    ]
+   },
+   {
+    "check": "action-repeat",
+    "where": "details.result-feedback:nth-of-type(2) > div.result-actions > span.thumbs.small:nth-of-type(1) > button:nth-of-type(1) \"utile\"",
+    "msg": "\"utile\" shows 5 times on the first screen at 1440px (hero, hero, hero, bar, bar): three copies of one action on a screen read as clutter",
+    "fix": "show the action once a screen besides the nav's button: the hero's, the close's or the phone bar's, never all at once",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "action-repeat"
+    ],
+    "wheres": [
+     "details.result-feedback:nth-of-type(2) > div.result-actions > span.thumbs.small:nth-of-type(1) > button:nth-of-type(1) \"utile\""
+    ]
+   },
+   {
+    "check": "action-repeat",
+    "where": "details.result-feedback:nth-of-type(2) > div.result-actions > span.thumbs.small:nth-of-type(1) > button:nth-of-type(2) \"inutile\"",
+    "msg": "\"inutile\" shows 5 times on the first screen at 1440px (hero, hero, hero, bar, bar): three copies of one action on a screen read as clutter",
+    "fix": "show the action once a screen besides the nav's button: the hero's, the close's or the phone bar's, never all at once",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "action-repeat"
+    ],
+    "wheres": [
+     "details.result-feedback:nth-of-type(2) > div.result-actions > span.thumbs.small:nth-of-type(1) > button:nth-of-type(2) \"inutile\""
+    ]
+   },
+   {
+    "check": "moment-none",
+    "where": "(the page)",
+    "msg": "a software page (--type) deals no moment: every kind carries one, two on a long page (moments.md)",
+    "fix": "deal one (moments.mjs pick --page software) and mount it in its own section",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "moment-none"
+    ],
+    "wheres": [
+     "(the page)"
+    ]
+   },
+   {
+    "check": "hero-screen",
+    "where": "main#main-content > section.run \"Synthèse prêteLire Pour préparer une sau\"",
+    "msg": "the hero ends at 1176px on a 900px screen, 276px below the fold: it ends at the fold, 1px either way (SR-1)",
+    "fix": "make the hero exactly one screen (height: 100svh, its content fitted inside), never taller or shorter",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "hero-screen"
+    ],
+    "wheres": [
+     "main#main-content > section.run \"Synthèse prêteLire Pour préparer une sau\""
+    ]
+   },
+   {
+    "check": "section-height",
+    "where": "main#main-content > section.run \"Synthèse prêteLire Pour préparer une sau\"",
+    "msg": "the section starts at 88px, 88px below the screen grid (0 x 900px): sections start on whole screens (SR-2)",
+    "fix": "make every section above it exactly one or two screens tall, so this one starts on a whole screen",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "section-height"
+    ],
+    "wheres": [
+     "main#main-content > section.run \"Synthèse prêteLire Pour préparer une sau\""
+    ]
+   },
+   {
+    "check": "one-heading",
+    "where": "ol.results > li.active > div.result-content > h2 \"Restic — documentation\"",
+    "msg": "the hero holds an h2 (6): its heading is the h1, and an h2 opens the next section (SR-5)",
+    "fix": "give each section one h2, first in its .wrap, and the hero only its h1",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "one-heading"
+    ],
+    "wheres": [
+     "ol.results > li.active > div.result-content > h2 \"Restic — documentation\""
+    ]
+   },
+   {
+    "check": "container-edges",
+    "where": "main#main-content > section.run \"Synthèse prêteLire Pour préparer une sau\"",
+    "msg": "the content of section 1 runs 0px from the left and 0px from the right (read from its outermost blocks: no .wrap): the margin is 64-120px at 1440px (one container, equal margins, 2px either way) (SR-6)",
+    "fix": "use one container on every section and the nav (.wrap): one margin left and right, 64-120px on a desktop, 16-24px on a phone",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "container-edges"
+    ],
+    "wheres": [
+     "main#main-content > section.run \"Synthèse prêteLire Pour préparer une sau\""
+    ]
+   },
+   {
+    "check": "container-edges",
+    "where": "div#app > header.app-header \"bapsearch RechercheChercher HistoriqueOp\"",
+    "msg": "the nav's content runs 32px from the left and 44px from the right (read from its outermost blocks: no .wrap): the page's container starts at 0px; 32 and 44px are not one margin; the margin is 64-120px at 1440px (one container, equal margins, 2px either way) (SR-6)",
+    "fix": "use one container on every section and the nav (.wrap): one margin left and right, 64-120px on a desktop, 16-24px on a phone",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "container-edges"
+    ],
+    "wheres": [
+     "div#app > header.app-header \"bapsearch RechercheChercher HistoriqueOp\""
+    ]
+   },
+   {
+    "check": "container-edges",
+    "where": "div#app \"Aller aux résultats bapsearch RechercheC\"",
+    "msg": "a <div> at the top of the page, outside header.nav, main, footer.closing and nav.actionbar (SR-6)",
+    "fix": "build the page as header.nav, a main of sections (each one in-flow .wrap plus background layers) and footer.closing",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "container-edges"
+    ],
+    "wheres": [
+     "div#app \"Aller aux résultats bapsearch RechercheC\""
+    ]
+   },
+   {
+    "check": "container-edges",
+    "where": "ol.results > li.active > div.result-content > p.snippet \"Préparer une sauvegarde, choisir son dép\"",
+    "msg": "4 text blocks start on a left line at x 92, 92px from the container's left: text starts on the container's left, or on one split line (x 610, 732, 854) (also \"Créer des archives, organiser le\", \"Les précautions à prendre pour u\", \"La page n’a pas pu être lue. Ce \") (SR-6)",
+    "fix": "start the text on the container's left, or on the one split line every split shares",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "container-edges"
+    ],
+    "wheres": [
+     "ol.results > li.active > div.result-content > p.snippet \"Préparer une sauvegarde, choisir son dép\""
+    ]
+   },
+   {
+    "check": "container-edges",
+    "where": "ol.results > li.active > div.result-content > h2 \"Restic — documentation\"",
+    "msg": "the h2 starts 92px right of the container's left: every h1 and h2 starts on it, 2px either way (SR-6)",
+    "fix": "start the text on the container's left, or on the one split line every split shares",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "container-edges"
+    ],
+    "wheres": [
+     "ol.results > li.active > div.result-content > h2 \"Restic — documentation\""
+    ]
+   },
+   {
+    "check": "container-edges",
+    "where": "ol.results > li:nth-of-type(2) > div.result-content > h2 \"Borg — guide de sauvegarde\"",
+    "msg": "the h2 starts 92px right of the container's left: every h1 and h2 starts on it, 2px either way (and 6 more like it: \"Sauvegarder une base SQL\", \"Organiser ses sauvegarde\", x 32) (SR-6)",
+    "fix": "start the text on the container's left, or on the one split line every split shares",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "container-edges"
+    ],
+    "wheres": [
+     "ol.results > li:nth-of-type(2) > div.result-content > h2 \"Borg — guide de sauvegarde\""
+    ]
+   },
+   {
+    "check": "split-pair",
+    "where": "main#main-content > section.run > div.workspace \"Résultats de recherche4 résultats termin\"",
+    "msg": "the split's columns are off the page's one pair of lines: its right column starts at x 1020, on none of the split lines 610 (k=5), 732 (k=6), 854 (k=7) (SR-8)",
+    "fix": "start every split's right column on one shared line (wrap.left + k x (width + 24) / 12, k 5, 6 or 7; 6 on a place page) and end the left one 24px before it",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "split-pair"
+    ],
+    "wheres": [
+     "main#main-content > section.run > div.workspace \"Résultats de recherche4 résultats termin\""
+    ]
+   },
+   {
+    "check": "off-grid",
+    "where": "li.active > div.result-content > details.inline-passages > summary \"Lire les passages (1)\"",
+    "msg": "left edge at 30.5px, 12.5px off the page margin at 18px (13 elements, like p.snippet); 7 more in this section off the grid too (summary at 29.5px, summary at 30.5px, summary at 29.5px, summary at 30.5px, ...)",
+    "fix": "move it onto the page margin, or the column edge its section uses",
+    "widths": [
+     390
+    ],
+    "from": "consistency",
+    "ids": [
+     "off-grid"
+    ],
+    "wheres": [
+     "li.active > div.result-content > details.inline-passages > summary \"Lire les passages (1)\""
+    ]
+   },
+   {
+    "check": "action-repeat",
+    "where": "article.answer > footer.answer-meta > span.thumbs:nth-of-type(3) > button:nth-of-type(1) \"utile\"",
+    "msg": "\"utile\" shows 6 times on the first screen at 390px (bar, bar, bar, bar, hero, hero): three copies of one action on a screen read as clutter",
+    "fix": "show the action once a screen besides the nav's button: the hero's, the close's or the phone bar's, never all at once",
+    "widths": [
+     390
+    ],
+    "from": "consistency",
+    "ids": [
+     "action-repeat"
+    ],
+    "wheres": [
+     "article.answer > footer.answer-meta > span.thumbs:nth-of-type(3) > button:nth-of-type(1) \"utile\""
+    ]
+   },
+   {
+    "check": "action-repeat",
+    "where": "article.answer > footer.answer-meta > span.thumbs:nth-of-type(3) > button:nth-of-type(2) \"inutile\"",
+    "msg": "\"inutile\" shows 6 times on the first screen at 390px (bar, bar, bar, bar, hero, hero): three copies of one action on a screen read as clutter",
+    "fix": "show the action once a screen besides the nav's button: the hero's, the close's or the phone bar's, never all at once",
+    "widths": [
+     390
+    ],
+    "from": "consistency",
+    "ids": [
+     "action-repeat"
+    ],
+    "wheres": [
+     "article.answer > footer.answer-meta > span.thumbs:nth-of-type(3) > button:nth-of-type(2) \"inutile\""
+    ]
+   },
+   {
+    "check": "container",
+    "where": "page",
+    "msg": "no .wrap",
+    "fix": "put the content in one .wrap",
+    "widths": [
+     1440,
+     390
+    ],
+    "from": "layout",
+    "ids": [
+     "container"
+    ],
+    "wheres": [
+     "page"
+    ]
+   }
+  ],
+  "warns": [
+   {
+    "check": "placeholder",
+    "where": "li:nth-of-type(4) > div.result-content > h2 > a \"Organiser ses sauvegardes\"",
+    "msg": "1 link goes to a stand-in address (https://example.invalid/backup)",
+    "fix": "put in the real address, domain and number before the page ships",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "fold-card",
+    "where": "main#main-content > section.run > div.workspace > aside.reading \"Passage sélectionné Restic — documentati\"",
+    "msg": "the 420x1088 card starts on the first screen and runs 276px past its bottom",
+    "fix": "end the card inside the first screen, or start it lower, so its whole edge shows",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "fold-cut",
+    "where": "li:nth-of-type(4) > div.result-content > div.source-meta > span:nth-of-type(1) \"example.invalid\"",
+    "msg": "a line of the hero text is sliced by the bottom of the first screen",
+    "fix": "size the hero so the heading ends above the fold, or starts below it",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "copy-buttons",
+    "where": "div#app > header.app-header > form > button.search-submit \"Chercher\"",
+    "msg": "\"Chercher\" does not start with a verb (book, buy, try, start, get, see...) (and 7 more like it: \"Options\", \"1\", \"Restic — documentation\", \"2\", ...)",
+    "fix": "label buttons with a verb and what the visitor gets (\"Book a room\", \"Start free trial\")",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "off-grid",
+    "where": "li.active > div.result-content > details.inline-passages > summary \"Lire les passages (1)\"",
+    "msg": "two common left edges of one section 13px apart: 105px (7 elements, like this one) and 92px (12)",
+    "fix": "move it onto the page margin, or the column edge its section uses",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "stranded-action",
+    "where": "div.reading-inner > article.selected-passage > span.thumbs.small > button:nth-of-type(1) \"Utile\"",
+    "msg": "stands 295px down from the nearest text of its block (\"Restic — documentation\") (inside a held section or scroll scene, whose motion --quick does not check) (and 1 more like it: \"Inutile\")",
+    "fix": "put the button under or beside the text it belongs to",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "copy-length",
+    "where": "main#main-content > section.run \"Résultats de recherche\"",
+    "msg": "1 section over 90 words a screen outside the UI mocks (\"Résultats de recherche\" 324); 324 words a screen across the page (389 words in 1.2 screens): a tech page says it in about 80 or fewer",
+    "fix": "cut every section to its heading, one line and the product UI: the UI says the rest; no second paragraph, no list of feature sentences",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "fold-action",
+    "where": "section.results-pane > ol.results > li:nth-of-type(4) > button.result-reference",
+    "msg": "the hero's second button \"—\" shows only 4px of itself at the bottom of the first screen (900px tall): it is not seen on load",
+    "fix": "bring the hero's buttons onto the first screen: a shorter headline or line, the picture under the buttons",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "fold-action",
+    "where": "div.reading-inner > section.desktop-answer > aside.offer > button",
+    "msg": "the hero's second button \"Recherche approfondie\" starts 105px below the first screen (900px tall): it is not seen on load",
+    "fix": "bring the hero's buttons onto the first screen: a shorter headline or line, the picture under the buttons",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "skip-link",
+    "where": "div#app > a.skip-link \"Aller aux résultats\"",
+    "msg": "the first Tab stop is \"Aller aux résultats\", not a skip link: a keyboard user tabs through the whole nav on every visit",
+    "fix": "add the starter's skip link as the header's first child: <a class=\"skip-link\" href=\"#top\">Skip to content</a>",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "page-meta",
+    "where": "head \"bapsearch\"",
+    "msg": "no <meta name=\"description\">: a search result and a shared link show a scrap of the page instead",
+    "fix": "write a <title> \"Name: what it is for whom or where\" and a one-sentence description in other words (starter.html)",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "share-meta",
+    "where": "head",
+    "msg": "the head lacks og:title, og:description, og:image, twitter:card, theme-color: a shared link shows no picture or title of its own",
+    "fix": "copy the head block of starter.html: og tags, twitter:card, the icon and theme-color (references/system.md, Head)",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "form-fields",
+    "where": "div#app > header.app-header > form",
+    "msg": "the form has no status line (role=\"status\"): sending, sent and errors are never read out",
+    "fix": "give each field its type, autocomplete and inputmode, never block paste or disable the button before a submit, and add the status line (references/system.md, Forms)",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "fold-cut",
+    "where": "ol.results > li:nth-of-type(3) > div.result-content > p.snippet \"Les précautions à prendre pour une base \"",
+    "msg": "a line of the hero text is sliced by the bottom of the first screen",
+    "fix": "size the hero so the heading ends above the fold, or starts below it",
+    "widths": [
+     390
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "heading-scale",
+    "where": "(the page)",
+    "msg": "the page has no visible h1",
+    "fix": "size headings by level: the h1 largest, one size per level, each level below the one above",
+    "widths": [
+     390
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "copy-em-dash",
+    "msg": "5 em dashes in the body (budget 2)",
+    "fix": "use a comma, a colon, parentheses or a full stop where each is natural (references/copy-tells.md)",
+    "widths": [],
+    "from": "copy",
+    "where": "(the copy)",
+    "exact": false
+   },
+   {
+    "check": "copy-stat-strip",
+    "msg": "stat strip x2",
+    "fix": "a strip only of figures the brief gives (a price, hours, a count); otherwise put each number in the sentence it proves, or leave it out (references/copy-tells.md)",
+    "widths": [],
+    "from": "copy",
+    "where": "copy x2: \"1 / 2 / 1 / 2 / 3 / 1\", \"1 / 2 / 1 / 2 / 3\"",
+    "exact": false
+   }
+  ],
+  "crashed": [],
+  "seconds": {
+   "consistency": 52,
+   "layout": 33
+  }
+ },
+ "open": [
+  {
+   "check": "placeholder",
+   "where": "li:nth-of-type(4) > div.result-content > div.source-meta > span:nth-of-type(1) \"example.invalid\"",
+   "msg": "a stand-in contact printed on the page (\"example.invalid\"): no visitor can use it",
+   "fix": "print the real address and number, or a form or a button that names the action: never an example.com address or a number of zeros",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "placeholder"
+   ],
+   "wheres": [
+    "li:nth-of-type(4) > div.result-content > div.source-meta > span:nth-of-type(1) \"example.invalid\""
+   ]
+  },
+  {
+   "check": "text-only",
+   "where": "main#main-content > section.run \"Résultats de recherche\"",
+   "msg": "the quote section is only text: no picture, icon, mock or effect in it",
+   "fix": "give the section a visual: a photograph that fits, the real icons, or a UI fragment on a ground",
+   "widths": [
+    1440,
+    390
+   ],
+   "from": "consistency",
+   "ids": [
+    "text-only"
+   ],
+   "wheres": [
+    "main#main-content > section.run \"Résultats de recherche\""
+   ]
+  },
+  {
+   "check": "button-styles",
+   "where": "(one screen)",
+   "msg": "3 button styles on one screen: square, outline #cbc8b6 (\"Utile\"); square, fill #20251f (\"Chercher\"); square, fill #edcd49 (\"Restic — documentation\"); the odd one out: \"Restic — documentation\"",
+   "fix": "one primary and one secondary button: one shape, one height per size, one label size",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "button-styles"
+   ],
+   "wheres": [
+    "(one screen)"
+   ]
+  },
+  {
+   "check": "button-styles",
+   "where": "(the page)",
+   "msg": "3 button styles on the page: square, fill #20251f x1 (\"Chercher\"); square, fill #edcd49 x1 (\"Restic — documentation\"); square, outline #cbc8b6 x2 (\"Utile\")",
+   "fix": "one primary and one secondary button: one shape, one height per size, one label size",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "button-styles"
+   ],
+   "wheres": [
+    "(the page)"
+   ]
+  },
+  {
+   "check": "copy-actions",
+   "where": "section.results-pane > ol.results > li:nth-of-type(2) > button.result-reference \"2\"",
+   "msg": "8 actions in the hero (\"1\", \"Restic — documentation\", \"2\", \"3\", \"—\", \"Utile\", \"Inutile\", \"Recherche approfondie\"); at most 2",
+   "fix": "few actions, one wording: at most 2 in the hero, the main action word for word in nav, hero and close",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "copy-actions"
+   ],
+   "wheres": [
+    "section.results-pane > ol.results > li:nth-of-type(2) > button.result-reference \"2\""
+   ]
+  },
+  {
+   "check": "heading-scale",
+   "where": "aside.reading > div.reading-inner > article.selected-passage > h3 \"Restic — documentation\"",
+   "msg": "an h3 at 25px, as large as the smallest h2 (15px) or larger",
+   "fix": "size headings by level: the h1 largest, one size per level, each level below the one above",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "heading-scale"
+   ],
+   "wheres": [
+    "aside.reading > div.reading-inner > article.selected-passage > h3 \"Restic — documentation\""
+   ]
+  },
+  {
+   "check": "heading-scale",
+   "where": "ol.results > li.active > div.result-content > h2 \"Restic — documentation\"",
+   "msg": "h2 headings in 3 sizes, 15px (\"Synthèse citée\") to 25px (x1.67)",
+   "fix": "size headings by level: the h1 largest, one size per level, each level below the one above",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "heading-scale"
+   ],
+   "wheres": [
+    "ol.results > li.active > div.result-content > h2 \"Restic — documentation\""
+   ]
+  },
+  {
+   "check": "off-grid",
+   "where": "div.workspace > section.results-pane > details.details > summary \"Détails\"",
+   "msg": "left edge at 46px, 14px off the page margin at 32px (6 elements, like button.result-reference)",
+   "fix": "move it onto the page margin, or the column edge its section uses",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "off-grid"
+   ],
+   "wheres": [
+    "div.workspace > section.results-pane > details.details > summary \"Détails\""
+   ]
+  },
+  {
+   "check": "links",
+   "where": "div#app > header.app-header > a.brand \"bapsearch\"",
+   "msg": "\"bapsearch\" goes to #/, which is not on this page",
+   "fix": "point every link at a real section, page or file",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "links"
+   ],
+   "wheres": [
+    "div#app > header.app-header > a.brand \"bapsearch\""
+   ]
+  },
+  {
+   "check": "links",
+   "where": "div.markdown > p:nth-of-type(1) > span.cites > a.cite \"1\"",
+   "msg": "\"1\" goes to #source-1, which is not on this page",
+   "fix": "point every link at a real section, page or file",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "links"
+   ],
+   "wheres": [
+    "div.markdown > p:nth-of-type(1) > span.cites > a.cite \"1\""
+   ]
+  },
+  {
+   "check": "links",
+   "where": "div.markdown > p:nth-of-type(2) > span.cites > a.cite \"2\"",
+   "msg": "\"2\" goes to #source-2, which is not on this page",
+   "fix": "point every link at a real section, page or file",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "links"
+   ],
+   "wheres": [
+    "div.markdown > p:nth-of-type(2) > span.cites > a.cite \"2\""
+   ]
+  },
+  {
+   "check": "action-repeat",
+   "where": "details.result-feedback:nth-of-type(2) > div.result-actions > span.thumbs.small:nth-of-type(1) > button:nth-of-type(1) \"utile\"",
+   "msg": "\"utile\" shows 5 times on the first screen at 1440px (hero, hero, hero, bar, bar): three copies of one action on a screen read as clutter",
+   "fix": "show the action once a screen besides the nav's button: the hero's, the close's or the phone bar's, never all at once",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "action-repeat"
+   ],
+   "wheres": [
+    "details.result-feedback:nth-of-type(2) > div.result-actions > span.thumbs.small:nth-of-type(1) > button:nth-of-type(1) \"utile\""
+   ]
+  },
+  {
+   "check": "action-repeat",
+   "where": "details.result-feedback:nth-of-type(2) > div.result-actions > span.thumbs.small:nth-of-type(1) > button:nth-of-type(2) \"inutile\"",
+   "msg": "\"inutile\" shows 5 times on the first screen at 1440px (hero, hero, hero, bar, bar): three copies of one action on a screen read as clutter",
+   "fix": "show the action once a screen besides the nav's button: the hero's, the close's or the phone bar's, never all at once",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "action-repeat"
+   ],
+   "wheres": [
+    "details.result-feedback:nth-of-type(2) > div.result-actions > span.thumbs.small:nth-of-type(1) > button:nth-of-type(2) \"inutile\""
+   ]
+  },
+  {
+   "check": "moment-none",
+   "where": "(the page)",
+   "msg": "a software page (--type) deals no moment: every kind carries one, two on a long page (moments.md)",
+   "fix": "deal one (moments.mjs pick --page software) and mount it in its own section",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "moment-none"
+   ],
+   "wheres": [
+    "(the page)"
+   ]
+  },
+  {
+   "check": "hero-screen",
+   "where": "main#main-content > section.run \"Synthèse prêteLire Pour préparer une sau\"",
+   "msg": "the hero ends at 1176px on a 900px screen, 276px below the fold: it ends at the fold, 1px either way (SR-1)",
+   "fix": "make the hero exactly one screen (height: 100svh, its content fitted inside), never taller or shorter",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "hero-screen"
+   ],
+   "wheres": [
+    "main#main-content > section.run \"Synthèse prêteLire Pour préparer une sau\""
+   ]
+  },
+  {
+   "check": "section-height",
+   "where": "main#main-content > section.run \"Synthèse prêteLire Pour préparer une sau\"",
+   "msg": "the section starts at 88px, 88px below the screen grid (0 x 900px): sections start on whole screens (SR-2)",
+   "fix": "make every section above it exactly one or two screens tall, so this one starts on a whole screen",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "section-height"
+   ],
+   "wheres": [
+    "main#main-content > section.run \"Synthèse prêteLire Pour préparer une sau\""
+   ]
+  },
+  {
+   "check": "one-heading",
+   "where": "ol.results > li.active > div.result-content > h2 \"Restic — documentation\"",
+   "msg": "the hero holds an h2 (6): its heading is the h1, and an h2 opens the next section (SR-5)",
+   "fix": "give each section one h2, first in its .wrap, and the hero only its h1",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "one-heading"
+   ],
+   "wheres": [
+    "ol.results > li.active > div.result-content > h2 \"Restic — documentation\""
+   ]
+  },
+  {
+   "check": "container-edges",
+   "where": "main#main-content > section.run \"Synthèse prêteLire Pour préparer une sau\"",
+   "msg": "the content of section 1 runs 0px from the left and 0px from the right (read from its outermost blocks: no .wrap): the margin is 64-120px at 1440px (one container, equal margins, 2px either way) (SR-6)",
+   "fix": "use one container on every section and the nav (.wrap): one margin left and right, 64-120px on a desktop, 16-24px on a phone",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "container-edges"
+   ],
+   "wheres": [
+    "main#main-content > section.run \"Synthèse prêteLire Pour préparer une sau\""
+   ]
+  },
+  {
+   "check": "container-edges",
+   "where": "div#app > header.app-header \"bapsearch RechercheChercher HistoriqueOp\"",
+   "msg": "the nav's content runs 32px from the left and 44px from the right (read from its outermost blocks: no .wrap): the page's container starts at 0px; 32 and 44px are not one margin; the margin is 64-120px at 1440px (one container, equal margins, 2px either way) (SR-6)",
+   "fix": "use one container on every section and the nav (.wrap): one margin left and right, 64-120px on a desktop, 16-24px on a phone",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "container-edges"
+   ],
+   "wheres": [
+    "div#app > header.app-header \"bapsearch RechercheChercher HistoriqueOp\""
+   ]
+  },
+  {
+   "check": "container-edges",
+   "where": "div#app \"Aller aux résultats bapsearch RechercheC\"",
+   "msg": "a <div> at the top of the page, outside header.nav, main, footer.closing and nav.actionbar (SR-6)",
+   "fix": "build the page as header.nav, a main of sections (each one in-flow .wrap plus background layers) and footer.closing",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "container-edges"
+   ],
+   "wheres": [
+    "div#app \"Aller aux résultats bapsearch RechercheC\""
+   ]
+  },
+  {
+   "check": "container-edges",
+   "where": "ol.results > li.active > div.result-content > p.snippet \"Préparer une sauvegarde, choisir son dép\"",
+   "msg": "4 text blocks start on a left line at x 92, 92px from the container's left: text starts on the container's left, or on one split line (x 610, 732, 854) (also \"Créer des archives, organiser le\", \"Les précautions à prendre pour u\", \"La page n’a pas pu être lue. Ce \") (SR-6)",
+   "fix": "start the text on the container's left, or on the one split line every split shares",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "container-edges"
+   ],
+   "wheres": [
+    "ol.results > li.active > div.result-content > p.snippet \"Préparer une sauvegarde, choisir son dép\""
+   ]
+  },
+  {
+   "check": "container-edges",
+   "where": "ol.results > li.active > div.result-content > h2 \"Restic — documentation\"",
+   "msg": "the h2 starts 92px right of the container's left: every h1 and h2 starts on it, 2px either way (SR-6)",
+   "fix": "start the text on the container's left, or on the one split line every split shares",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "container-edges"
+   ],
+   "wheres": [
+    "ol.results > li.active > div.result-content > h2 \"Restic — documentation\""
+   ]
+  },
+  {
+   "check": "container-edges",
+   "where": "ol.results > li:nth-of-type(2) > div.result-content > h2 \"Borg — guide de sauvegarde\"",
+   "msg": "the h2 starts 92px right of the container's left: every h1 and h2 starts on it, 2px either way (and 6 more like it: \"Sauvegarder une base SQL\", \"Organiser ses sauvegarde\", x 32) (SR-6)",
+   "fix": "start the text on the container's left, or on the one split line every split shares",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "container-edges"
+   ],
+   "wheres": [
+    "ol.results > li:nth-of-type(2) > div.result-content > h2 \"Borg — guide de sauvegarde\""
+   ]
+  },
+  {
+   "check": "split-pair",
+   "where": "main#main-content > section.run > div.workspace \"Résultats de recherche4 résultats termin\"",
+   "msg": "the split's columns are off the page's one pair of lines: its right column starts at x 1020, on none of the split lines 610 (k=5), 732 (k=6), 854 (k=7) (SR-8)",
+   "fix": "start every split's right column on one shared line (wrap.left + k x (width + 24) / 12, k 5, 6 or 7; 6 on a place page) and end the left one 24px before it",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "split-pair"
+   ],
+   "wheres": [
+    "main#main-content > section.run > div.workspace \"Résultats de recherche4 résultats termin\""
+   ]
+  },
+  {
+   "check": "off-grid",
+   "where": "li.active > div.result-content > details.inline-passages > summary \"Lire les passages (1)\"",
+   "msg": "left edge at 30.5px, 12.5px off the page margin at 18px (13 elements, like p.snippet); 7 more in this section off the grid too (summary at 29.5px, summary at 30.5px, summary at 29.5px, summary at 30.5px, ...)",
+   "fix": "move it onto the page margin, or the column edge its section uses",
+   "widths": [
+    390
+   ],
+   "from": "consistency",
+   "ids": [
+    "off-grid"
+   ],
+   "wheres": [
+    "li.active > div.result-content > details.inline-passages > summary \"Lire les passages (1)\""
+   ]
+  },
+  {
+   "check": "action-repeat",
+   "where": "article.answer > footer.answer-meta > span.thumbs:nth-of-type(3) > button:nth-of-type(1) \"utile\"",
+   "msg": "\"utile\" shows 6 times on the first screen at 390px (bar, bar, bar, bar, hero, hero): three copies of one action on a screen read as clutter",
+   "fix": "show the action once a screen besides the nav's button: the hero's, the close's or the phone bar's, never all at once",
+   "widths": [
+    390
+   ],
+   "from": "consistency",
+   "ids": [
+    "action-repeat"
+   ],
+   "wheres": [
+    "article.answer > footer.answer-meta > span.thumbs:nth-of-type(3) > button:nth-of-type(1) \"utile\""
+   ]
+  },
+  {
+   "check": "action-repeat",
+   "where": "article.answer > footer.answer-meta > span.thumbs:nth-of-type(3) > button:nth-of-type(2) \"inutile\"",
+   "msg": "\"inutile\" shows 6 times on the first screen at 390px (bar, bar, bar, bar, hero, hero): three copies of one action on a screen read as clutter",
+   "fix": "show the action once a screen besides the nav's button: the hero's, the close's or the phone bar's, never all at once",
+   "widths": [
+    390
+   ],
+   "from": "consistency",
+   "ids": [
+    "action-repeat"
+   ],
+   "wheres": [
+    "article.answer > footer.answer-meta > span.thumbs:nth-of-type(3) > button:nth-of-type(2) \"inutile\""
+   ]
+  },
+  {
+   "check": "container",
+   "where": "page",
+   "msg": "no .wrap",
+   "fix": "put the content in one .wrap",
+   "widths": [
+    1440,
+    390
+   ],
+   "from": "layout",
+   "ids": [
+    "container"
+   ],
+   "wheres": [
+    "page"
+   ]
+  }
+ ],
+ "waived": [],
+ "warnCount": 17,
+ "at": "2026-12-08T16:54:00.669Z"
+}

@@ -16,7 +16,7 @@
   <summary>Détails</summary>
 
   {#if run.engines.length}
-    <h4>Moteurs</h4>
+    <h3>Moteurs</h3>
     <ul class="plain small">
       {#each run.engines as e (e.engine)}
         <li>{e.engine} : {e.results} résultats en {(e.duration_ns / 1e9).toFixed(1)} s{e.error ? ` — ${e.error}` : ''}</li>
@@ -25,7 +25,7 @@
   {/if}
 
   {#if run.reformulation?.engines?.length}
-    <h4>Moteurs, avec d’autres mots</h4>
+    <h3>Moteurs, avec d’autres mots</h3>
     <ul class="plain small">
       {#each run.reformulation.engines as e (e.engine)}
         <li>{e.engine} : {e.results} résultats en {(e.duration_ns / 1e9).toFixed(1)} s{e.error ? ` — ${e.error}` : ''}</li>
@@ -34,7 +34,7 @@
   {/if}
 
   {#if run.pagesDone}
-    <h4>Pages</h4>
+    <h3>Pages</h3>
     <p class="small">
       {run.pagesDone.read} téléchargées, {run.pagesDone.failed} inaccessibles, {run.pagesDone.readable} lisibles,
       {run.pagesDone.passages} passages{run.pagesDone.abandoned ? `, ${run.pagesDone.abandoned} abandonnées à l’échéance` : ''}.
@@ -43,7 +43,7 @@
 
   {#if run.budget}
     {@const b = run.budget}
-    <h4>Budget de la réponse</h4>
+    <h3>Budget de la réponse</h3>
     <p class="small">
       {modeLabel[b.mode] || b.mode}{b.mode_reason ? ` (${b.mode_reason})` : ''} · contexte {b.context_tokens} tokens,
       prompt {b.prompt_tokens}{b.exact ? '' : ' (estimé)'}, réserve {b.reserve_tokens} · {b.sources.length} source{b.sources.length > 1 ? 's' : ''} sur {b.ranked} passages classés.
@@ -55,18 +55,18 @@
   {/if}
 
   {#if run.rankErrors.length}
-    <h4>Classement</h4>
+    <h3>Classement</h3>
     <ul class="plain small error">
       {#each run.rankErrors as e, i (i)}<li>{e.ranker} : {e.error}</li>{/each}
     </ul>
   {/if}
 
   {#if run.ranking}
-    <h4>
+    <h3>
       Passages classés ({run.ranking.ranking.length}{run.ranking.refined ? `, ${run.ranking.refined} affinés` : ''}{run.ranking.unrefined
         ? `, ${run.ranking.unrefined} sans le temps de l’être`
         : ''})
-    </h4>
+    </h3>
     <ol class="passages">
       {#each run.ranked.slice(0, shown) as p (`${p.index}@${p.url}`)}
         {@const key = `passage:${p.index}@${p.url}`}
@@ -90,7 +90,7 @@
   {/if}
 
   {#if run.reasoning}
-    <h4>Réflexion du modèle</h4>
+    <h3>Réflexion du modèle</h3>
     <pre class="small">{run.reasoning}</pre>
   {/if}
 

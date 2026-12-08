@@ -1,9 +1,9 @@
 <script>
-  import { render } from '../lib/markdown.js';
+  import { render, escapeHTML } from '../lib/markdown.js';
 
   let { run, feedback, give, opened, onselect, prefix = 'answer' } = $props();
 
-  const html = $derived(render(run.answer, run.sourcesByN));
+  const html = $derived(render(run.answer, run.sourcesByN).replace(/href="#source-(\d+)"/g, (_, n) => `href="#${escapeHTML(prefix)}-source-${n}"`));
   const cited = $derived(new Set(run.cited));
   let highlighted = $state(0);
 

@@ -3,26 +3,26 @@
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url(/fonts/public-sans-0.ttf) format('truetype');
+  src: url(/fonts/public-sans-0.woff) format('woff');
 }
 @font-face {
   font-family: 'Public Sans';
   font-style: normal;
   font-weight: 500;
   font-display: swap;
-  src: url(/fonts/public-sans-1.ttf) format('truetype');
+  src: url(/fonts/public-sans-1.woff) format('woff');
 }
 @font-face {
   font-family: 'Public Sans';
   font-style: normal;
   font-weight: 600;
   font-display: swap;
-  src: url(/fonts/public-sans-2.ttf) format('truetype');
+  src: url(/fonts/public-sans-2.woff) format('woff');
 }
 @font-face {
   font-family: 'Public Sans';
   font-style: normal;
   font-weight: 700;
   font-display: swap;
-  src: url(/fonts/public-sans-3.ttf) format('truetype');
+  src: url(/fonts/public-sans-3.woff) format('woff');
 }
