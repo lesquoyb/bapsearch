@@ -1,4 +1,5 @@
 <script>
+  import { onMount } from 'svelte';
   import RunView from './components/RunView.svelte';
   import History from './components/History.svelte';
   import { startSearch } from './lib/run.svelte.js';
@@ -22,14 +23,27 @@
   $effect(() => localStorage.setItem('bapsearch.answer', String(answer)));
   $effect(() => localStorage.setItem('bapsearch.language', language));
 
+  onMount(() => {
+    const url = new URL(location.href);
+    const initialQuery = url.searchParams.get('q')?.trim();
+    if (!runId && initialQuery) {
+      query = initialQuery;
+      void search();
+    }
+  });
+
   function onHashChange() {
     const id = parseRoute();
     // Hashes that are not routes (an in-page anchor) leave the run alone.
     if (id || location.hash === '' || location.hash === '#/') runId = id;
   }
 
-  async function submit(event) {
+  function submit(event) {
     event.preventDefault();
+    void search();
+  }
+
+  async function search() {
     const q = query.trim();
     if (!q || starting) return;
     optionsOpen = false;
@@ -39,7 +53,17 @@
       const input = { query: q, answer };
       if (language) input.language = language;
       const id = await startSearch(input);
-      location.hash = `#/run/${encodeURIComponent(id)}`;
+      const url = new URL(location.href);
+      url.hash = `#/run/${encodeURIComponent(id)}`;
+      if (url.searchParams.has('q')) {
+        // Consume an address-bar query so refreshing or navigating back does
+        // not start a second run.
+        url.searchParams.delete('q');
+        history.replaceState(history.state, '', url);
+        runId = id;
+      } else {
+        location.hash = url.hash;
+      }
     } catch (e) {
       error = e.message;
     } finally {

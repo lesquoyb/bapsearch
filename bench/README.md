@@ -1,9 +1,8 @@
 # Extraction & fetch benchmarks
 
 Compares **trafilatura** (current extractor) with **Scrapling** on real pages,
-both for extraction quality/speed and for fetch success against bot-hostile
-sites. Results feed the "fetch smart, extract clean" architecture discussion
-in `docs/refonte.md` (§ 6, extraction; block 1 re-measures the candidates).
+both for extraction quality and speed, and for fetch success on sites
+with browser challenges.
 
 ```bash
 python -m venv benchenv

@@ -76,8 +76,8 @@ cp .env.example .env
 4. **Models.** Put the GGUF files in `deploy/models/` (or set `MODELS_DIR`)
    and name them in `.env`. Measured on an 8-core laptop CPU: the reranker
    `bge-reranker-v2-m3` in **Q4_K_M** ranks as well as FP16 at twice the
-   speed; Qwen3.5-2B Q8_0 writes good cited answers, the 0.8B is faster (see
-   docs/refonte.md § 18 for the numbers). The Qwen3.5 GGUF conversions need
+   speed. Qwen3.5-2B Q8_0 writes cited answers, and the 0.8B model is faster.
+   Qwen3.5 GGUF conversions need
    `contrib/chat-templates/qwen3.5-thinking-switch.jinja` so that thinking can
    be switched off.
 5. **MCP** (optional): `BAPSEARCH_MCP_TOKEN=$(openssl rand -hex 32)`.

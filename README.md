@@ -6,6 +6,12 @@ with citations. One Go binary; the models run in a separate
 OpenAI-compatible server (llama.cpp, vLLM, Ollama…), or the writer is a
 hosted model (Claude, Gemini) while decisions stay local.
 
+![bapsearch on desktop with search results, a source passage and a cited answer](docs/screenshots/search-desktop.png)
+
+The screenshots show an English preview with sample data. The current web
+interface is in French. See the [mobile preview](docs/screenshots/search-mobile.png)
+and learn how to [search from your browser's address bar](docs/browser-search.md).
+
 ## Installation
 
 The [Docker Compose stack](deploy/compose.yaml) includes HTTPS and user
@@ -203,15 +209,6 @@ by default: an MCP client has no button to stop them).
 From another machine, add `--header "Authorization: Bearer <mcp_token>"`.
 
 ## Development
-
-> **Rewrite in progress.** The design is in [docs/refonte.md](docs/refonte.md)
-> and is delivered block by block, each one validated against real servers
-> before the next. Status: **blocks 0–4 done** (event journal, model
-> adapters, progressive search, page reading, passages sized to the models,
-> two-stage ranking, API, MCP, cited answers); **block 5** (web interface,
-> history, feedback), **block 6** (advanced mode), **block 7** (sign-in
-> behind Caddy + Authelia, deployment), **block 8** (images, dataset
-> export) and **block 9** (Claude and Gemini as generator) delivered.
 
 ```sh
 go test ./...          # unit and transport tests

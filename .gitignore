@@ -32,3 +32,9 @@ __pycache__/
 
 # Local deployment variants
 /deploy/local/
+
+# Local UI reviews and temporary browser profiles
+/.taste-skill/
+/.taste-skill-local/
+/.impeccable/
+/web/.impeccable/
