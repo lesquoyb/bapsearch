@@ -38,6 +38,11 @@ test('a citation of a source that does not exist is marked invalid', () => {
   assert.ok(!html.includes('href="#source-7"'));
 });
 
+test('translated citation tooltips stay escaped in quoted text', () => {
+  const html = render('> Missing [7].', sources, (n) => `Source "${n}" <introuvable>`);
+  assert.ok(html.includes('title="Source &quot;7&quot; &lt;introuvable&gt;"'));
+});
+
 test('citationNumbers', () => {
   assert.deepEqual(citationNumbers('1, 2'), [1, 2]);
   assert.deepEqual(citationNumbers('2-4'), [2, 3, 4]);

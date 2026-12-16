@@ -1,7 +1,10 @@
 <script>
+  import { useI18n } from '../lib/i18n-context.js';
+
+  const { t } = useI18n();
   import { onDestroy, tick } from 'svelte';
   import { summaryState } from '../lib/presentation.js';
-  import { Run, cancelRun, concludeRun, getFeedback, reformulationReason, sendFeedback, startResearch } from '../lib/run.svelte.js';
+  import { Run, cancelRun, concludeRun, getFeedback, sendFeedback, startResearch } from '../lib/run.svelte.js';
   import Answer from './Answer.svelte';
   import Results from './Results.svelte';
   import Details from './Details.svelte';
@@ -23,7 +26,7 @@
   // svelte-ignore state_referenced_locally
   getFeedback(id).then((list) => {
     for (const f of list) feedback[feedbackKey(f)] = f.value;
-  }).catch((e) => { feedbackError = `Historique des avis indisponible : ${e.message}`; });
+  }).catch((e) => { feedbackError = { key: 'feedbackHistoryError', detail: e.message }; });
 
   function feedbackKey(f) {
     if (f.target === 'answer') return 'answer';
@@ -42,7 +45,7 @@
       feedbackError = '';
     } catch (e) {
       if (f.target !== 'open') feedback[key] = before;
-      feedbackError = `retour non enregistré : ${e.message}`;
+      feedbackError = { key: 'feedbackSaveError', detail: e.message };
     }
   }
 
@@ -78,7 +81,8 @@
   let mobileSummaryOpen = $state(false);
   let resultsComponent;
   const wantsAnswer = $derived(Boolean(run.input.answer || run.kind === 'research'));
-  const summary = $derived(summaryState(run));
+  const runError = $derived(run.error || (run.errorKey ? t(run.errorKey) : ''));
+  const summary = $derived(summaryState(run, t));
   const selected = $derived.by(() => {
     if (selectedKey) return run.passages[selectedKey] || selectedRef;
     const source = run.budget?.sources?.[0];
@@ -102,46 +106,46 @@
 <section class="run">
   {#if wantsAnswer}
     <details class="mobile-summary" bind:open={mobileSummaryOpen} data-state={summary.state}>
-      <summary aria-label={`${summary.label} — ${mobileSummaryOpen ? 'Replier' : 'Déplier'}`}><span class="summary-state" role="status" aria-live="polite">{summary.label}</span><span class="summary-toggle">{mobileSummaryOpen ? 'Replier' : run.answer ? 'Lire' : 'Voir'}</span></summary>
+      <summary aria-label={`${summary.label} — ${mobileSummaryOpen ? t('collapse') : t('expand')}`}><span class="summary-state" role="status" aria-live="polite">{summary.label}</span><span class="summary-toggle">{mobileSummaryOpen ? t('collapse') : run.answer ? t('readAnswer') : t('view')}</span></summary>
       <div class="mobile-answer"><Answer {run} {feedback} {give} {opened} onselect={selectCitation} prefix="mobile" />
-        {#if run.error}<p class="error">{run.error}</p>{/if}
-        {#if run.unanswered && !run.running}<button type="button" onclick={research}>Recherche approfondie</button>{#if researchError}<p class="error">{researchError}</p>{/if}{/if}
+        {#if runError}<p class="error">{runError}</p>{/if}
+        {#if run.unanswered && !run.running}<button type="button" onclick={research}>{t('deepResearch')}</button>{#if researchError}<p class="error">{researchError}</p>{/if}{/if}
       </div>
     </details>
   {/if}
   <div class="workspace">
-    <section class="results-pane" aria-label="Résultats de recherche">
-      <div class="results-heading"><h1>Résultats de recherche</h1><span>{run.results.length} résultat{run.results.length !== 1 ? 's' : ''}</span></div>
-  <div class="status" class:finished={!run.running && !run.error}>
+    <section class="results-pane" aria-label={t('results')}>
+      <div class="results-heading"><h1>{t('results')}</h1><span>{t('resultCount', { count: run.results.length })}</span></div>
+  <div class="status" class:finished={!run.running && !runError}>
     <span class="phase" class:busy={run.running} class:bad={run.status === 'failed' || run.status === 'lost'}>
-      {run.phase}
+      {run.phase(t)}
     </span>
     {#if elapsed}<span class="muted">{elapsed}</span>{/if}
     {#if run.running && run.gathering && !run.concluding}
       {#if run.input.answer || run.kind === 'research'}
         <button type="button" class="link" onclick={() => concludeRun(id)}
-          title="arrêter de chercher et écrire la réponse avec ce qui a déjà été trouvé">arrêter et répondre</button>
+          title={t('stopAndAnswerTitle')}>{t('stopAndAnswer')}</button>
       {:else}
         <button type="button" class="link" onclick={() => concludeRun(id)}
-          title="arrêter de lire les pages et garder ce qui a déjà été lu et classé">arrêter la lecture</button>
+          title={t('stopReadingTitle')}>{t('stopReading')}</button>
       {/if}
     {/if}
     {#if run.running}
-      <button type="button" class="link" onclick={() => cancelRun(id)}>annuler</button>
+      <button type="button" class="link" onclick={() => cancelRun(id)}>{t('cancel')}</button>
     {/if}
-    {#if run.error}<span class="error">{run.error}</span>{/if}
+    {#if runError}<span class="error">{runError}</span>{/if}
   </div>
 
   {#if run.reformulation}
     {@const r = run.reformulation}
     <p class="muted small">
-      {reformulationReason[r.reason] || r.reason} :
+      {t(`reformulation.${r.reason}`) ?? r.reason} :
       {#if !r.done}
-        écriture d’autres requêtes…
+        {t('reformulating')}
       {:else if r.error}
-        pas d’autres requêtes ({r.error}).
+        {t('noReformulation', { detail: r.error })}
       {:else}
-        nouvelle recherche avec {r.queries.map((q) => `« ${q} »`).join(', ')}.
+        {t('reformulated', { queries: r.queries.join(', ') })}
       {/if}
     </p>
   {/if}
@@ -152,30 +156,31 @@
 
       <Results bind:this={resultsComponent} {run} {feedback} {give} {opened} {selected} onselect={selectPassage} />
       <Details {run} {feedback} {give} />
-      {#if feedbackError}<p class="error" role="alert">{feedbackError}</p>{/if}
+      {#if feedbackError}<p class="error" role="alert">{t(feedbackError.key, feedbackError)}</p>{/if}
     </section>
-    <aside class="reading" aria-label="Passage sélectionné"><div class="reading-inner">
-      <h2 class="reading-heading">Passage sélectionné</h2>
+    <aside class="reading" aria-label={t('selectedPassage')}><div class="reading-inner">
+      <h2 class="reading-heading">{t('selectedPassage')}</h2>
       {#if selected}
         <article class="selected-passage"><h3>{selected.title || selected.url}</h3><div class="passage-origin">{#if selectedSource}<span class="source-number">{selectedSource.n}</span>{/if}<a href={selected.url} target="_blank" rel="noopener noreferrer" onclick={() => opened(selected.url)}>{new URL(selected.url).hostname}</a></div>
         {#if selected.section?.length}<p class="muted small">{selected.section.join(' › ')}</p>{/if}{#if selected.body}<!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard users must be able to scroll this bounded text) -->
-        <blockquote role="region" tabindex="0" aria-label="Texte du passage sélectionné">{selected.body}</blockquote>{:else}<p class="passage-placeholder">Le texte de ce passage n’est pas disponible dans le journal.</p>{/if}
-        <span class="thumbs small" role="group" aria-label="Ce passage est-il utile ?"><button type="button" class:on={feedback[`passage:${selected.index}@${selected.url}`] === 1} onclick={() => give({ target: 'passage', url: selected.url, index: selected.index, value: 1 })}>Utile</button><button type="button" class:on={feedback[`passage:${selected.index}@${selected.url}`] === -1} onclick={() => give({ target: 'passage', url: selected.url, index: selected.index, value: -1 })}>Inutile</button></span></article>
-      {:else}<p class="passage-placeholder">{run.running ? 'Les passages apparaîtront après la lecture des premières pages.' : 'Aucun passage disponible. Les résultats restent consultables.'}</p>{/if}
-      {#if wantsAnswer}<section class="desktop-answer"><h2>Synthèse citée</h2><Answer {run} {feedback} {give} {opened} onselect={selectCitation} prefix="desktop" />
+        <blockquote role="region" tabindex="0" aria-label={t('selectedPassageText')}>{selected.body}</blockquote>{:else}<p class="passage-placeholder">{t('passageNotStored')}</p>{/if}
+        <span class="thumbs small" role="group" aria-label={t('passageFeedback')}><button type="button" class:on={feedback[`passage:${selected.index}@${selected.url}`] === 1} onclick={() => give({ target: 'passage', url: selected.url, index: selected.index, value: 1 })}>{t('helpful')}</button><button type="button" class:on={feedback[`passage:${selected.index}@${selected.url}`] === -1} onclick={() => give({ target: 'passage', url: selected.url, index: selected.index, value: -1 })}>{t('notHelpful')}</button></span></article>
+      {:else}<p class="passage-placeholder">{run.running ? t('waitingForPassages') : t('noPassages')}</p>{/if}
+      {#if wantsAnswer}<section class="desktop-answer"><h2>{t('answerHeading')}</h2><Answer {run} {feedback} {give} {opened} onselect={selectCitation} prefix="desktop" />
   {#if run.unanswered && run.kind === 'search' && !run.running}
     <aside class="offer">
       <p>
         {#if run.none}
-          Aucun passage lu ne répond à la question.
+          {t('noSupportingPassage')}
         {:else if run.coverage?.answered === 'no'}
-          La réponse ne répond pas à la question{run.coverage.missing ? ` : ${run.coverage.missing}` : '.'}
+          {t('answerInsufficient')}
         {:else}
-          Réponse partielle{run.coverage?.missing ? ` : il manque ${run.coverage.missing}` : '.'}
+          {t('answerPartial')}
         {/if}
+        {#if run.coverage?.missing} {t('missing', { details: run.coverage.missing })}{/if}
       </p>
-      <button type="button" onclick={research}>Recherche approfondie</button>
-      <span class="muted">découpe la question, cherche chaque partie, synthétise</span>
+      <button type="button" onclick={research}>{t('deepResearch')}</button>
+      <span class="muted">{t('deepResearchHint')}</span>
       {#if researchError}<p class="error">{researchError}</p>{/if}
     </aside>
   {/if}

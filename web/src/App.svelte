@@ -1,5 +1,7 @@
 <script>
   import { onMount } from 'svelte';
+  import { locales, normalizeLocale, translate } from './lib/i18n.js';
+  import { provideI18n } from './lib/i18n-context.js';
   import RunView from './components/RunView.svelte';
   import History from './components/History.svelte';
   import { startSearch } from './lib/run.svelte.js';
@@ -15,6 +17,9 @@
   let query = $state('');
   let answer = $state(localStorage.getItem('bapsearch.answer') !== 'false');
   let language = $state(localStorage.getItem('bapsearch.language') || '');
+  let locale = $state(normalizeLocale(localStorage.getItem('bapsearch.locale')));
+  const t = (key, values) => translate(locale, key, values);
+  provideI18n({ t, get locale() { return locale; } });
   let starting = $state(false);
   let error = $state('');
   let showHistory = $state(false);
@@ -22,6 +27,10 @@
 
   $effect(() => localStorage.setItem('bapsearch.answer', String(answer)));
   $effect(() => localStorage.setItem('bapsearch.language', language));
+  $effect(() => {
+    localStorage.setItem('bapsearch.locale', locale);
+    document.documentElement.lang = locale;
+  });
 
   onMount(() => {
     const url = new URL(location.href);
@@ -86,15 +95,39 @@
 
 <svelte:window onhashchange={onHashChange} />
 
-<a class="skip-link" href="#main-content" onclick={(event) => { event.preventDefault(); const main = document.getElementById('main-content'); main?.focus(); main?.scrollIntoView({ block: 'start' }); }}>{runId ? 'Aller aux résultats' : 'Aller au contenu'}</a>
+<a class="skip-link" href="#main-content" onclick={(event) => { event.preventDefault(); const main = document.getElementById('main-content'); main?.focus(); main?.scrollIntoView({ block: 'start' }); }}>{runId ? t('skipResults') : t('skipContent')}</a>
 <header class="app-header" class:home={!runId}>
-  <a class="brand" href="#/" onclick={() => (query = '')} aria-label="bapsearch — Nouvelle recherche"><img src="/logo-header.webp" alt="" width="88" height="88" /><span>bapsearch</span></a>
-  <form onsubmit={submit} role="search"><label class="query-field"><span class="sr-only">Recherche</span><input type="search" name="q" bind:value={query} placeholder="Rechercher, ou poser une question" autocomplete="off" /></label><button class="search-submit" type="submit" disabled={starting || !query.trim()}><span>{starting ? 'Recherche…' : 'Chercher'}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6" /></svg></button></form>
-  <div class="header-tools"><button class="link history-trigger" type="button" onclick={() => (showHistory = !showHistory)} aria-expanded={showHistory}>Historique</button><details class="toolbar-options" bind:open={optionsOpen}><summary><span class="desktop-label">Options</span><span class="mobile-label">Menu</span></summary><div class="options"><label><input type="checkbox" bind:checked={answer} /> Réponse citée</label><label>Langue<select bind:value={language}><option value="">Par défaut</option><option value="fr">Français</option><option value="en">Anglais</option><option value="auto">Automatique</option></select></label><button class="link mobile-history" type="button" onclick={() => { optionsOpen = false; showHistory = true; }}>Historique des recherches</button></div></details></div>
+  <a class="brand" href="#/" onclick={() => (query = '')} aria-label={t('newSearch')}><img src="/logo-header.webp" alt="" width="88" height="88" /><span>bapsearch</span></a>
+  <form onsubmit={submit} role="search"><label class="query-field"><span class="sr-only">{t('searchField')}</span><input type="search" name="q" bind:value={query} placeholder={t('searchPlaceholder')} autocomplete="off" /></label><button class="search-submit" type="submit" disabled={starting || !query.trim()}><span>{starting ? t('searching') : t('search')}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6" /></svg></button></form>
+  <div class="header-tools">
+    <button class="link history-trigger" type="button" onclick={() => (showHistory = !showHistory)} aria-expanded={showHistory}>{t('history')}</button>
+    <details class="toolbar-options" bind:open={optionsOpen}>
+      <summary><span class="desktop-label">{t('options')}</span><span class="mobile-label">{t('menu')}</span></summary>
+      <div class="options">
+        <label><input type="checkbox" bind:checked={answer} /> {t('citedAnswer')}</label>
+        <label>
+          {t('searchLanguage')}
+          <select bind:value={language}>
+            <option value="">{t('default')}</option>
+            <option value="fr">{t('french')}</option>
+            <option value="en">{t('english')}</option>
+            <option value="auto">{t('automatic')}</option>
+          </select>
+        </label>
+        <label>
+          {t('interfaceLanguage')}
+          <select bind:value={locale}>
+            {#each Object.entries(locales) as [code, name] (code)}<option value={code} lang={code}>{name}</option>{/each}
+          </select>
+        </label>
+        <button class="link mobile-history" type="button" onclick={() => { optionsOpen = false; showHistory = true; }}>{t('searchHistory')}</button>
+      </div>
+    </details>
+  </div>
   {#if error}<p class="error header-error" role="alert">{error}</p>{/if}
 </header>
 {#if showHistory}<History onopen={openRun} onclose={() => (showHistory = false)} />{/if}
 <main id="main-content" tabindex="-1">
   {#if runId}{#key runId}<RunView id={runId} {onInput} onopen={openRun} />{/key}
-  {:else}<section class="home-intro"><h1>Rechercher, ou poser une question.</h1><p>Les résultats d’abord. Une réponse citée à partir des pages lues.</p><button type="button" class="link" onclick={() => (showHistory = true)}>Retrouver une recherche</button></section>{/if}
+  {:else}<section class="home-intro"><h1>{t('homeTitle')}</h1><p>{t('homeDescription')}</p><button type="button" class="link" onclick={() => (showHistory = true)}>{t('findSearch')}</button></section>{/if}
 </main>

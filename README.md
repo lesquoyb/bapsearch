@@ -8,9 +8,13 @@ hosted model (Claude, Gemini) while decisions stay local.
 
 ![bapsearch on desktop with search results, a source passage and a cited answer](docs/screenshots/search-desktop.png)
 
-The screenshots show an English preview with sample data. The current web
-interface is in French. See the [mobile preview](docs/screenshots/search-mobile.png)
-and learn how to [search from your browser's address bar](docs/browser-search.md).
+The screenshots show the interface with sample data. See the
+[mobile interface](docs/screenshots/search-mobile.png) and learn how to
+[search from your browser's address bar](docs/browser-search.md).
+
+The interface defaults to English. Choose **Options → Interface language**
+(**Menu** on mobile) to switch to French. **Search language** controls searches
+independently.
 
 ## Installation
 
@@ -222,6 +226,11 @@ The web interface is Svelte 5 in `web/`; its build is committed in
 `internal/ui/dist` and embedded, so building the binary needs no Node.
 `cd web && npm run dev` serves it with hot reload against a running
 `bapsearch serve`.
+
+To add a UI translation, copy the [English catalog](web/src/lib/locales/en.js)
+to `web/src/lib/locales/<code>.js` and register it with its native language name
+in [i18n.js](web/src/lib/i18n.js). Keep the message keys and placeholders such
+as `{count}`. Missing translations fall back to English.
 
 Integration tests run against real servers when pointed at them:
 

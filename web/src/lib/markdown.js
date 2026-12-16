@@ -38,7 +38,7 @@ export function citationNumbers(inside) {
 // inline renders one line or paragraph of inline Markdown. sources maps a
 // citation number to its source ({url, title}); citations are rendered as
 // <a class="cite" data-n="N">.
-function inline(text, sources) {
+function inline(text, sources, missingSource) {
   const held = [];
   const hold = (html) => {
     held.push(html);
@@ -55,7 +55,7 @@ function inline(text, sources) {
     if (!numbers) return whole;
     const links = numbers.map((n) => {
       const source = sources && sources[n];
-      if (!source) return `<span class="cite invalid" title="aucune source ${n}">${n}</span>`;
+      if (!source) return `<span class="cite invalid" title="${escapeHTML(missingSource(n))}">${n}</span>`;
       const title = escapeHTML(source.title || source.url || '');
       return `<a class="cite" data-n="${n}" href="#source-${n}" title="${title}">${n}</a>`;
     });
@@ -91,13 +91,13 @@ function splitRow(line) {
 }
 
 // render turns Markdown into safe HTML.
-export function render(text, sources) {
+export function render(text, sources, missingSource = (n) => `No source ${n}`) {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   const out = [];
   let paragraph = [];
   const flush = () => {
     if (paragraph.length) {
-      out.push(`<p>${paragraph.map((l) => inline(l, sources)).join('<br>')}</p>`);
+      out.push(`<p>${paragraph.map((l) => inline(l, sources, missingSource)).join('<br>')}</p>`);
       paragraph = [];
     }
   };
@@ -121,7 +121,7 @@ export function render(text, sources) {
       flush();
       // Answers are inside a page: their headings start at level 3.
       const level = Math.min(6, m[1].length + 2);
-      out.push(`<h${level}>${inline(m[2], sources)}</h${level}>`);
+      out.push(`<h${level}>${inline(m[2], sources, missingSource)}</h${level}>`);
       continue;
     }
     if (patterns.rule.test(line) && !patterns.bullet.test(line)) {
@@ -136,7 +136,7 @@ export function render(text, sources) {
       const rows = [];
       while (i < lines.length && lines[i].includes('|') && lines[i].trim() !== '') rows.push(splitRow(lines[i++]));
       i--;
-      const cells = (row, tag) => row.map((c) => `<${tag}>${inline(c, sources)}</${tag}>`).join('');
+      const cells = (row, tag) => row.map((c) => `<${tag}>${inline(c, sources, missingSource)}</${tag}>`).join('');
       out.push(
         `<table><thead><tr>${cells(head, 'th')}</tr></thead><tbody>${rows
           .map((r) => `<tr>${cells(r, 'td')}</tr>`)
@@ -161,7 +161,7 @@ export function render(text, sources) {
       }
       i--;
       const tag = ordered ? 'ol' : 'ul';
-      out.push(`<${tag}>${items.map((it) => `<li>${inline(it, sources)}</li>`).join('')}</${tag}>`);
+      out.push(`<${tag}>${items.map((it) => `<li>${inline(it, sources, missingSource)}</li>`).join('')}</${tag}>`);
       continue;
     }
     if (patterns.quote.test(line)) {
@@ -172,7 +172,7 @@ export function render(text, sources) {
         i++;
       }
       i--;
-      out.push(`<blockquote>${render(quoted.join('\n'), sources)}</blockquote>`);
+      out.push(`<blockquote>${render(quoted.join('\n'), sources, missingSource)}</blockquote>`);
       continue;
     }
     paragraph.push(line.trim());

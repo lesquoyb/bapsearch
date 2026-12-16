@@ -14,20 +14,13 @@ export const eventTypes = [
   'budget', 'answer.none', 'answer.status', 'answer.reasoning',
   'answer.delta', 'answer.citation', 'answer.done',
   'coverage.checked', 'coverage.failed',
-  // Advanced mode (bloc 6).
+  // Advanced mode.
   'plan.subquestions', 'subquestion.updated', 'research.round', 'research.done',
 ];
 
 const terminal = new Set(['run.done', 'run.failed', 'run.cancelled']);
 
 export const passageKey = (url, index) => `${index}@${url}`;
-
-// Why the simple mode searched with other words (engine/fallback.go).
-export const reformulationReason = {
-  no_relevant: 'Rien de pertinent avec la question telle quelle',
-  no_passage: 'Aucune page lisible avec la question telle quelle',
-  failed: 'Les moteurs n’ont rien rendu pour la question telle quelle',
-};
 
 // merged keeps first's results, then those of then not in first.
 function merged(first, then) {
@@ -43,6 +36,7 @@ export class Run {
   started = $state(null);
   ended = $state(null);
   error = $state('');
+  errorKey = $state('');
   lastSeq = $state(0);
 
   results = $state([]);
@@ -82,26 +76,26 @@ export class Run {
   }
 
   // phase says in words what the run is doing now.
-  get phase() {
-    if (this.status === 'done') return 'terminé';
-    if (this.status === 'failed') return 'échec';
-    if (this.status === 'cancelled') return 'annulé';
-    if (this.status === 'lost') return 'connexion perdue';
-    if (this.status === 'connecting') return 'connexion…';
-    if (this.concluding && this.gathering) return 'arrêt de la recherche…';
-    if (this.subquestions.length && !this.researchDone) return 'recherche approfondie…';
-    if (this.answerDone && this.input.answer && !this.coverage && !this.coverageError) return 'vérification de la réponse…';
-    if (this.budget && !this.answerDone) return this.serverStatus || (this.answer ? 'rédaction…' : 'lecture des sources par le modèle…');
-    if (this.reformulation && !this.reformulation.done) return 'écriture d’autres requêtes…';
-    if (this.ranking?.final) return this.input.answer ? 'préparation de la réponse…' : 'classement terminé';
-    if (this.pagesDone) return 'classement des passages…';
+  phase(t) {
+    if (this.status === 'done') return t('done');
+    if (this.status === 'failed') return t('failed');
+    if (this.status === 'cancelled') return t('cancelled');
+    if (this.status === 'lost') return t('connectionLost');
+    if (this.status === 'connecting') return t('connecting');
+    if (this.concluding && this.gathering) return t('stopping');
+    if (this.subquestions.length && !this.researchDone) return t('researching');
+    if (this.answerDone && this.input.answer && !this.coverage && !this.coverageError) return t('checkingAnswer');
+    if (this.budget && !this.answerDone) return (this.serverStatus ? t(`server.${this.serverStatus}`) ?? this.serverStatus : t(this.answer ? 'writing' : 'modelReading'));
+    if (this.reformulation && !this.reformulation.done) return t('reformulating');
+    if (this.ranking?.final) return this.input.answer ? t('preparingAnswer') : t('ranked');
+    if (this.pagesDone) return t('ranking');
     if (this.resultsDone) {
       // Only the first read.sources results are read; a page shows up with
       // its first event.
       const read = Object.keys(this.pages).length;
-      return read ? `lecture des pages (${read})…` : 'lecture des pages…';
+      return read ? t('readingPagesCount', { count: read }) : t('readingPages');
     }
-    return 'recherche…';
+    return t('searching');
   }
 
   // gathering: the run is still searching, reading or ranking, which the
@@ -156,7 +150,7 @@ export class Run {
       if (source.readyState === EventSource.CLOSED) {
         this.#source = null;
         if (this.running) this.status = this.lastSeq ? 'lost' : 'failed';
-        if (!this.lastSeq) this.error = 'run introuvable';
+        if (!this.lastSeq) this.errorKey = 'runNotFound';
       } else if (this.running) {
         this.status = 'lost';
       }
@@ -183,7 +177,8 @@ export class Run {
         break;
       case 'run.failed':
         this.status = 'failed';
-        this.error = d.error || 'échec';
+        this.error = d.error || '';
+        this.errorKey = d.error ? '' : 'failed';
         this.ended = ev.at;
         break;
       case 'run.cancelled':
@@ -258,7 +253,7 @@ export class Run {
         this.none = d;
         break;
       case 'answer.status':
-        this.serverStatus = d.status === 'loading' ? 'le modèle se charge…' : d.status || '';
+        this.serverStatus = d.status || '';
         break;
       case 'answer.reasoning':
         this.reasoning += d.text || '';
@@ -279,7 +274,7 @@ export class Run {
         this.coverage = d;
         break;
       case 'coverage.failed':
-        this.coverageError = d.error || 'échec';
+        this.coverageError = d.error || true;
         break;
       case 'plan.subquestions':
         this.subquestions = (d.subquestions || []).map((s) => ({ ...s }));
