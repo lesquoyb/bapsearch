@@ -1,0 +1,11 @@
+{
+ "page": null,
+ "url": "http://127.0.0.1:4188/#/run/ready",
+ "root": null,
+ "kind": "software",
+ "category": "moteur de recherche",
+ "primary": "Chercher",
+ "rounds": 3,
+ "start": "2026-12-08T16:45:33.275Z",
+ "by": "gate.mjs --start"
+}

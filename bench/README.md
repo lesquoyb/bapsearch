@@ -3,7 +3,7 @@
 Compares **trafilatura** (current extractor) with **Scrapling** on real pages,
 both for extraction quality/speed and for fetch success against bot-hostile
 sites. Results feed the "fetch smart, extract clean" architecture discussion
-in `docs/perf-latency-analysis.md`.
+in `docs/refonte.md` (§ 6, extraction; block 1 re-measures the candidates).
 
 ```bash
 python -m venv benchenv

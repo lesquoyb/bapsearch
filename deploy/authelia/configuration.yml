@@ -1,0 +1,42 @@
+# Authelia for bapsearch: one sign-in page, users in a file.
+# Domains come from the environment (compose.yaml, .env).
+server:
+  address: 'tcp://:9091'
+
+log:
+  level: 'info'
+
+authentication_backend:
+  file:
+    path: '/config/users.yml'
+    password:
+      algorithm: 'argon2'
+
+access_control:
+  default_policy: 'deny'
+  rules:
+    - domain: '{{ env "BAPSEARCH_DOMAIN" }}'
+      # 'two_factor' adds TOTP or a passkey (the enrolment link goes to
+      # /data/notification.txt with the filesystem notifier below).
+      policy: 'one_factor'
+
+session:
+  cookies:
+    - domain: '{{ env "BASE_DOMAIN" }}'
+      authelia_url: 'https://{{ env "AUTH_DOMAIN" }}'
+      default_redirection_url: 'https://{{ env "BAPSEARCH_DOMAIN" }}'
+
+regulation:
+  max_retries: 5
+  find_time: '2m'
+  ban_time: '10m'
+
+storage:
+  local:
+    path: '/data/db.sqlite3'
+
+# No mail server needed: messages (password reset, 2FA enrolment) are
+# written to this file. Configure SMTP for more than a few users.
+notifier:
+  filesystem:
+    filename: '/data/notification.txt'

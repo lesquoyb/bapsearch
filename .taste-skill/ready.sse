@@ -1,0 +1,39 @@
+event: run.started
+data: {"seq": 1, "type": "run.started", "at": "2026-12-08T00:00:00Z", "data": {"kind": "search", "input": {"query": "Test interface \u2014 sauvegarder un serveur", "answer": true}, "id": "ready"}}
+
+event: results.done
+data: {"seq": 2, "type": "results.done", "at": "2026-12-08T00:00:00Z", "data": {"results": [{"url": "https://restic.readthedocs.io/en/stable/", "title": "Restic \u2014 documentation", "snippet": "Pr\u00e9parer une sauvegarde, choisir son d\u00e9p\u00f4t et retrouver ses fichiers. Une documentation pour comprendre chaque \u00e9tape.", "engines": ["test"]}, {"url": "https://borgbackup.readthedocs.io/en/stable/", "title": "Borg \u2014 guide de sauvegarde", "snippet": "Cr\u00e9er des archives, organiser leur conservation et tester la r\u00e9cup\u00e9ration des donn\u00e9es du serveur.", "engines": ["test"]}, {"url": "https://sqlite.org/backup.html", "title": "Sauvegarder une base SQLite", "snippet": "Les pr\u00e9cautions \u00e0 prendre pour une base utilis\u00e9e par une application en cours d\u2019ex\u00e9cution.", "engines": ["test"]}, {"url": "https://example.invalid/backup", "title": "Organiser ses sauvegardes", "snippet": "La page n\u2019a pas pu \u00eatre lue. Ce r\u00e9sultat reste consultable.", "engines": ["test"]}], "engines": []}}
+
+event: passages.ready
+data: {"seq": 3, "type": "passages.ready", "at": "2026-12-08T00:00:00Z", "data": {"url": "https://restic.readthedocs.io/en/stable/", "passages": [{"url": "https://restic.readthedocs.io/en/stable/", "index": 0, "title": "Restic \u2014 documentation", "body": "Donn\u00e9es de test : Pr\u00e9parer une sauvegarde, choisir son d\u00e9p\u00f4t et retrouver ses fichiers. Une documentation pour comprendre chaque \u00e9tape. V\u00e9rifiez la proc\u00e9dure de restauration avant de d\u00e9pendre de la sauvegarde."}]}}
+
+event: passages.ready
+data: {"seq": 4, "type": "passages.ready", "at": "2026-12-08T00:00:00Z", "data": {"url": "https://borgbackup.readthedocs.io/en/stable/", "passages": [{"url": "https://borgbackup.readthedocs.io/en/stable/", "index": 0, "title": "Borg \u2014 guide de sauvegarde", "body": "Donn\u00e9es de test : Cr\u00e9er des archives, organiser leur conservation et tester la r\u00e9cup\u00e9ration des donn\u00e9es du serveur. V\u00e9rifiez la proc\u00e9dure de restauration avant de d\u00e9pendre de la sauvegarde."}]}}
+
+event: passages.ready
+data: {"seq": 5, "type": "passages.ready", "at": "2026-12-08T00:00:00Z", "data": {"url": "https://sqlite.org/backup.html", "passages": [{"url": "https://sqlite.org/backup.html", "index": 0, "title": "Sauvegarder une base SQLite", "body": "Donn\u00e9es de test : Les pr\u00e9cautions \u00e0 prendre pour une base utilis\u00e9e par une application en cours d\u2019ex\u00e9cution. V\u00e9rifiez la proc\u00e9dure de restauration avant de d\u00e9pendre de la sauvegarde."}]}}
+
+event: page.failed
+data: {"seq": 6, "type": "page.failed", "at": "2026-12-08T00:00:00Z", "data": {"url": "https://example.invalid/backup", "error": "Page indisponible (test)"}}
+
+event: pages.done
+data: {"seq": 7, "type": "pages.done", "at": "2026-12-08T00:00:00Z", "data": {"read": 3, "readable": 3, "failed": 1, "passages": 3}}
+
+event: passages.ranked
+data: {"seq": 8, "type": "passages.ranked", "at": "2026-12-08T00:00:00Z", "data": {"ranking": [{"url": "https://restic.readthedocs.io/en/stable/", "index": 0, "score": 1, "by": "bm25"}, {"url": "https://borgbackup.readthedocs.io/en/stable/", "index": 0, "score": 1, "by": "bm25"}, {"url": "https://sqlite.org/backup.html", "index": 0, "score": 1, "by": "bm25"}], "final": true}}
+
+event: budget
+data: {"seq": 9, "type": "budget", "at": "2026-12-08T00:00:00Z", "data": {"sources": [{"url": "https://restic.readthedocs.io/en/stable/", "index": 0, "score": 1, "by": "bm25", "n": 1, "title": "Restic \u2014 documentation", "tokens": 100}, {"url": "https://borgbackup.readthedocs.io/en/stable/", "index": 0, "score": 1, "by": "bm25", "n": 2, "title": "Borg \u2014 guide de sauvegarde", "tokens": 100}, {"url": "https://sqlite.org/backup.html", "index": 0, "score": 1, "by": "bm25", "n": 3, "title": "Sauvegarder une base SQLite", "tokens": 100}], "ranked": 3, "context_tokens": 4096, "prompt_tokens": 500, "reserve_tokens": 500}}
+
+event: answer.delta
+data: {"seq": 10, "type": "answer.delta", "at": "2026-12-08T00:00:00Z", "data": {"text": "Pour pr\u00e9parer une sauvegarde, identifiez les donn\u00e9es \u00e0 conserver et pr\u00e9voyez une copie s\u00e9par\u00e9e. [1]\n\nV\u00e9rifiez aussi la proc\u00e9dure de restauration. [2]"}}
+
+event: answer.done
+data: {"seq": 11, "type": "answer.done", "at": "2026-12-08T00:00:00Z", "data": {"text": "Pour pr\u00e9parer une sauvegarde, identifiez les donn\u00e9es \u00e0 conserver et pr\u00e9voyez une copie s\u00e9par\u00e9e. [1]\n\nV\u00e9rifiez aussi la proc\u00e9dure de restauration. [2]", "cited": [1, 2], "first_token_ms": 300, "duration_ms": 1000}}
+
+event: coverage.checked
+data: {"seq": 12, "type": "coverage.checked", "at": "2026-12-08T00:00:00Z", "data": {"answered": "partly", "missing": "les particularit\u00e9s du serveur"}}
+
+event: run.done
+data: {"seq": 13, "type": "run.done", "at": "2026-12-08T00:00:00Z", "data": {}}
+

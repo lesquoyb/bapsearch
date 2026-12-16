@@ -1,0 +1,4 @@
+.env
+authelia/users.yml
+authelia/secrets/
+models/*.gguf

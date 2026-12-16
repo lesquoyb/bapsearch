@@ -1,0 +1,7 @@
+# Only what the Go build needs (the web interface is already built in
+# internal/ui/dist).
+*
+!go.mod
+!go.sum
+!cmd/**
+!internal/**
