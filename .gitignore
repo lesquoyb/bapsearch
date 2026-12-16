@@ -23,3 +23,12 @@
 # Python (bench/)
 __pycache__/
 *.pyc
+
+# Private deployment files and downloaded models
+/deploy/authelia/users.yml
+/deploy/authelia/secrets/
+/deploy/models/*.gguf
+/deploy/portainer-swag.env
+
+# Local deployment variants
+/deploy/local/

@@ -6,16 +6,63 @@ with citations. One Go binary; the models run in a separate
 OpenAI-compatible server (llama.cpp, vLLM, Ollama…), or the writer is a
 hosted model (Claude, Gemini) while decisions stay local.
 
-> **Rewrite in progress.** The design is in [docs/refonte.md](docs/refonte.md)
-> and is delivered block by block, each one validated against real servers
-> before the next. Status: **blocks 0–4 done** (event journal, model
-> adapters, progressive search, page reading, passages sized to the models,
-> two-stage ranking, API, MCP, cited answers); **block 5** (web interface,
-> history, feedback), **block 6** (advanced mode), **block 7** (sign-in
-> behind Caddy + Authelia, deployment), **block 8** (images, dataset
-> export) and **block 9** (Claude and Gemini as generator) delivered.
+## Installation
 
-## Requirements
+The [Docker Compose stack](deploy/compose.yaml) includes HTTPS and user
+accounts. You can also run bapsearch from source:
+
+| Installation | Compose file | Setup guide |
+|---|---|---|
+| Linux server, with Caddy for HTTPS and Authelia for user accounts | [compose.yaml](deploy/compose.yaml) | [Docker Compose deployment](docs/deploy.md#2-exposed-caddy--authelia-deploy) |
+| Run from source on your own machine | No containers required for bapsearch itself | [Source installation](#source-installation) |
+
+The Docker stack includes bapsearch, SearXNG, a CPU generator and a CPU
+reranker. Authelia manages the accounts you create; each user has their own
+search history. Supply the two GGUF model files yourself. Go and Node do not
+need to be installed on the Docker host: the Dockerfile builds bapsearch and
+embeds the web interface already included in the repository.
+
+### Docker Compose with HTTPS and accounts
+
+Download or clone this repository. From the project directory, prepare the
+configuration:
+
+```sh
+cd deploy
+cp .env.example .env
+cp authelia/users.yml.example authelia/users.yml
+mkdir -p authelia/secrets models
+```
+
+Before starting, complete the [deployment setup](docs/deploy.md#steps):
+
+1. Point the search and login domains at your server and set `BASE_DOMAIN`,
+   `BAPSEARCH_DOMAIN` and `AUTH_DOMAIN` in `.env`. Caddy needs access to ports
+   80 and 443 on the server.
+2. Generate `SEARXNG_SECRET` and the three Authelia secret files (`jwt`,
+   `session`, `storage`). Add your accounts and their password hashes in
+   `authelia/users.yml`.
+3. Put your GGUF files in `deploy/models/` and set `GENERATOR_MODEL` and
+   `RERANKER_MODEL` in `.env`, or set `MODELS_DIR` to their directory.
+
+Then, from `deploy/`:
+
+```sh
+docker compose config --quiet
+docker compose up -d --build
+docker compose exec bapsearch /bapsearch check
+docker compose logs --tail=100 caddy authelia bapsearch
+```
+
+Open `https://` followed by your `BAPSEARCH_DOMAIN`; Authelia presents the
+sign-in page. The setup, optional two-factor authentication, external model
+servers and hosted generators are covered in [docs/deploy.md](docs/deploy.md).
+Data is kept in named Docker volumes. `docker compose down` stops the stack
+without deleting those volumes; keep them when updating or restarting.
+
+## Source installation
+
+### Requirements
 
 - Go 1.26+
 - A model server with an OpenAI-compatible API for the generator, for
@@ -35,7 +82,7 @@ hosted model (Claude, Gemini) while decisions stay local.
   where they can reach you), then add `"wikipedia"`, `"wikidata"` to
   `search.engines`.
 
-## Quick start
+### Run locally
 
 ```sh
 cp bapsearch.example.toml bapsearch.toml      # point it at your model server
@@ -156,6 +203,15 @@ by default: an MCP client has no button to stop them).
 From another machine, add `--header "Authorization: Bearer <mcp_token>"`.
 
 ## Development
+
+> **Rewrite in progress.** The design is in [docs/refonte.md](docs/refonte.md)
+> and is delivered block by block, each one validated against real servers
+> before the next. Status: **blocks 0–4 done** (event journal, model
+> adapters, progressive search, page reading, passages sized to the models,
+> two-stage ranking, API, MCP, cited answers); **block 5** (web interface,
+> history, feedback), **block 6** (advanced mode), **block 7** (sign-in
+> behind Caddy + Authelia, deployment), **block 8** (images, dataset
+> export) and **block 9** (Claude and Gemini as generator) delivered.
 
 ```sh
 go test ./...          # unit and transport tests
