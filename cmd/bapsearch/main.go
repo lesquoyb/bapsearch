@@ -49,7 +49,19 @@ func main() {
 	var err error
 	switch command {
 	case "serve":
-		err = serve(args)
+		logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
+			ReplaceAttr: func(groups []string, attr slog.Attr) slog.Attr {
+				if len(groups) == 0 && attr.Key == slog.TimeKey && attr.Value.Kind() == slog.KindTime {
+					return slog.Time(slog.TimeKey, attr.Value.Time().UTC())
+				}
+				return attr
+			},
+		}))
+		slog.SetDefault(logger)
+		if err := serve(args, logger); err != nil {
+			logger.Error("server_failed", "error", err)
+			os.Exit(1)
+		}
 	case "check":
 		err = runCheck(args)
 	case "timeline":
@@ -157,8 +169,7 @@ func runRevokeMCPToken(args []string) error {
 	return st.RevokeMCPToken(context.Background(), rest[0])
 }
 
-func serve(args []string) error {
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+func serve(args []string, logger *slog.Logger) error {
 	cfg, err := loadConfig("serve", args)
 	if err != nil {
 		return err
