@@ -1,0 +1,20 @@
+[server]
+user_header = "Remote-User"
+
+[search]
+searxng_url = "http://searxng:8080"
+engines = ["google cse", "mwmbl", "fynd", "bing"]
+
+[rank]
+cheap = "bm25"
+refine = "rerank"
+
+[models.generator]
+provider = "openai"
+
+[models.generator.extra_body]
+reasoning_effort = "none"
+
+[models.scorer]
+base_url = "http://reranker:8080/v1"
+model = "reranker"

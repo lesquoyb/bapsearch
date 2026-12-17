@@ -1,5 +1,12 @@
 # bapsearch: one static binary, the web interface embedded (built from web/
 # and committed in internal/ui/dist, so no Node here).
+FROM alpine:3.22 AS stack-config
+WORKDIR /config-source
+COPY deploy/bootstrap/ ./
+COPY deploy/authelia/configuration.yml ./authelia.yml
+COPY contrib/searxng/settings.yml ./searxng.yml
+ENTRYPOINT ["/bin/sh", "/config-source/prepare.sh"]
+
 FROM golang:1.26-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
