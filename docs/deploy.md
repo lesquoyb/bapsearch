@@ -9,7 +9,32 @@ bapsearch is one binary with its web interface inside. It needs:
   `/rerank` endpoint): it ranks passages and decides which answer the
   question. Without one, BM25 ranks and the generator reads the best passages.
 
-bapsearch keeps **no passwords**. There are two ways to run it.
+bapsearch keeps **no passwords**. Start with a local trial or use a
+reverse proxy with sign-in for an internet-facing instance.
+
+## Quick local trial
+
+From the repository root, run `docker compose -f deploy/compose.try.yaml up -d --build`
+and open [http://localhost:8080](http://localhost:8080). The trial builds
+bapsearch, starts SearXNG and downloads Qwen2.5 0.5B for CPU generation.
+It uses BM25 for ranking and publishes only bapsearch on `127.0.0.1`.
+
+On the first start, allow the model to download before requesting an answer.
+Follow its progress with `docker compose -f deploy/compose.try.yaml logs -f generator`.
+Stop the trial with `docker compose -f deploy/compose.try.yaml down`. The named
+volumes keep search history and the downloaded model.
+
+## Internet access and accounts
+
+For a visitor using a shared instance, the operator provides its URL and an
+account or an invitation through the configured identity provider. The
+bundled Authelia example uses accounts created by the operator.
+
+If you already operate an authenticating reverse proxy, it can reuse your
+existing identity provider and forward the signed-in username in a trusted
+header. The bundled Authelia service is for operators who want a separate
+identity service with this installation.
+[Configure proxy sign-in](#authentik-or-another-proxy)
 
 ## 1. Personal: do not expose it
 

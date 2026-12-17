@@ -1,0 +1,49 @@
+name: bapsearch-try
+
+services:
+  bapsearch:
+    build:
+      context: ..
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      BAPSEARCH_SEARXNG_URL: http://searxng:8080
+      BAPSEARCH_GENERATOR_URL: http://generator:8080/v1
+      BAPSEARCH_GENERATOR_MODEL: trial-generator
+    volumes:
+      - data:/data
+    depends_on: [searxng, generator]
+
+  searxng:
+    image: searxng/searxng:latest
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        SEARXNG_SECRET=$$(od -An -v -tx1 -N 32 /dev/urandom | tr -d '[:space:]')
+        [ "$${#SEARXNG_SECRET}" -eq 64 ]
+        export SEARXNG_SECRET
+        exec /usr/local/searxng/entrypoint.sh
+    volumes:
+      - ../contrib/searxng/settings.yml:/trial-settings.yml:ro
+    environment:
+      SEARXNG_SETTINGS_PATH: /trial-settings.yml
+
+  generator:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    environment:
+      LLAMA_CACHE: /model-cache
+    command:
+      - --hf-repo
+      - Qwen/Qwen2.5-0.5B-Instruct-GGUF:Q4_K_M
+      - --alias
+      - trial-generator
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+    volumes:
+      - model-cache:/model-cache
+
+volumes:
+  data:
+  model-cache:

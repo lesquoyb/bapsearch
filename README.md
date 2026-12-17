@@ -23,8 +23,25 @@ configured model. The selected model follows the run into deep research.
 
 ## Installation
 
-The [Docker Compose stack](deploy/compose.yaml) includes HTTPS and user
-accounts. You can also run bapsearch from source:
+### Try bapsearch locally
+
+With Docker Compose installed, run this from the repository root.
+
+```sh
+docker compose -f deploy/compose.try.yaml up -d --build
+```
+
+Open [http://localhost:8080](http://localhost:8080). The first start downloads
+a small CPU model for answers. SearXNG supplies results and bapsearch ranks
+them with BM25. This stack listens on the Docker host's loopback interface
+and requires no account. [Local trial and troubleshooting](docs/deploy.md#quick-local-trial)
+
+### Choose a deployment
+
+For an instance accessible over the internet, use a reverse proxy with
+sign-in. If you already run an identity provider, reuse it through the proxy.
+The [complete Docker Compose stack](deploy/compose.yaml) bundles Caddy and
+Authelia for installations that need both.
 
 | Installation | Compose file | Setup guide |
 |---|---|---|
