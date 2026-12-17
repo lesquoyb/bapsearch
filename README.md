@@ -16,6 +16,11 @@ The interface defaults to English. Choose **Options → Interface language**
 (**Menu** on mobile) to switch to French. **Search language** controls searches
 independently.
 
+Open **Options → Generation model** to choose a model for your next search.
+The list comes from the configured provider, and **Default** uses the server's
+configured model. The selected model follows the run into deep research.
+[Providers and reasoning settings](docs/deploy.md#choosing-a-generation-model)
+
 ## Installation
 
 The [Docker Compose stack](deploy/compose.yaml) includes HTTPS and user
@@ -69,6 +74,9 @@ sign-in page. The setup, optional two-factor authentication, external model
 servers and hosted generators are covered in [docs/deploy.md](docs/deploy.md).
 Data is kept in named Docker volumes. `docker compose down` stops the stack
 without deleting those volumes; keep them when updating or restarting.
+
+For NVIDIA acceleration, follow the [GPU setup](docs/deploy.md#nvidia-gpu)
+and add [compose.gpu.yaml](deploy/compose.gpu.yaml) to the base stack.
 
 ## Source installation
 
@@ -147,8 +155,9 @@ All commands take `-config path` (default: `$BAPSEARCH_CONFIG`, else
 |---|---|
 | `GET /` | The web interface (embedded). |
 | `GET /healthz` | Liveness. |
-| `POST /api/search` | Start a search (`{"query": "…", "language": "fr", "answer": true}`); answers `202` with the run id and its event stream. `answer` goes on to a cited answer. |
-| `POST /api/research` | Start the advanced mode (`{"query": "…"}`), answered like a search. |
+| `GET /api/models` | List models from the configured generation provider. Returns `default`, `models` (`id` and optional `name`) and `available`. The default remains usable when the catalog is unavailable. |
+| `POST /api/search` | Start a search (`{"query": "…", "language": "fr", "answer": true, "model": "model-id"}`). Returns `202` with the run id and event stream. Omit `model` to use the configured default. |
+| `POST /api/research` | Start the advanced mode (`{"query": "…", "model": "model-id"}`), answered like a search. `model` is optional. |
 | `GET /api/runs?after=<id>` | History, newest first (the signed-in user's own with users on); `after` is the last id of the previous page. |
 | `GET`, `POST /api/runs/{id}/feedback` | Feedback on a run: `{"target": "answer"\|"source"\|"passage"\|"open", "url", "index", "value": 1\|-1\|0, "note"}`. |
 | `/mcp` | MCP server (Streamable HTTP): tools `search` (ranked passages of the pages read, with URLs), `read_page` (a page's main content), `find_passages` (a page's passages ranked for a question), `answer` (a cited answer) and `deep_research` (the advanced mode, with progress). Needs `server.mcp_token` from another machine. |

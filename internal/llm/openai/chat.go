@@ -126,7 +126,7 @@ func (g *Generator) openStream(ctx context.Context, payload map[string]any, onDe
 		if !errors.Is(err, errModelLoading) {
 			return nil, err
 		}
-		if !notified {
+		if !notified && onDelta != nil {
 			onDelta(llm.Delta{Status: llm.StatusLoading})
 			notified = true
 		}

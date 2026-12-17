@@ -72,6 +72,7 @@ const (
 type Input struct {
 	Query    string `json:"query"`
 	Language string `json:"language,omitempty"`
+	Model    string `json:"model,omitempty"` // generator for planning and synthesis
 	// From is the search run that led here, for the traces.
 	From string `json:"from,omitempty"`
 }

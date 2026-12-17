@@ -27,6 +27,29 @@ type fake struct {
 	failWith string // error message of a 400 answer to /v1/messages
 }
 
+func TestListModelsFollowsClaudePagination(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" || r.Header.Get("Authorization") != "Bearer test-key" {
+			t.Errorf("unexpected catalog request: %s %s", r.Method, r.URL)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Query().Get("after_id") {
+		case "":
+			io.WriteString(w, `{"data":[{"id":"claude-a","display_name":"Claude A"}],"last_id":"claude-a","has_more":true}`)
+		case "claude-a":
+			io.WriteString(w, `{"data":[{"id":"claude-b","display_name":"Claude B"}],"last_id":"claude-b","has_more":false}`)
+		default:
+			t.Error("unexpected pagination cursor")
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer server.Close()
+	models, err := NewGenerator(config.Endpoint{BaseURL: server.URL, APIKey: "test-key"}, nil).ListModels(context.Background())
+	if err != nil || len(models) != 2 || models[1].ID != "claude-b" || models[1].Name != "Claude B" {
+		t.Fatalf("models = %+v, %v", models, err)
+	}
+}
+
 func newFake(t *testing.T) (*fake, *httptest.Server) {
 	f := &fake{bodies: map[string][]map[string]any{}}
 	mux := http.NewServeMux()

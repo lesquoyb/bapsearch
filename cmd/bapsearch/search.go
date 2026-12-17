@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -38,6 +39,9 @@ type app struct {
 	answerer   *agent.Agent
 	researcher *research.Researcher
 	language   string
+	model      string
+	listModels func(context.Context) ([]llm.ModelOption, error)
+	variant    func(string) *app
 	// reformulator writes other queries when a search leaves nothing to
 	// answer from (search.reformulate = "fallback"); nil: off.
 	reformulator engine.Reformulator
@@ -50,69 +54,130 @@ func buildApp(cfg config.Config) (*app, error) {
 	if err != nil {
 		return nil, err
 	}
-	generator := newGenerator(cfg.Models.Generator)
 	var scorer llm.Scorer
-	// Passages are sized for the model that reads them: the scorer, or
-	// without one the generator (each page read gets an equal share of its
-	// context).
-	var sizer passages.Sizer = passages.ContextShare{Generator: generator, Text: generator.Text, Pages: cfg.Read.Sources}
 	if cfg.Models.Scorer.Enabled() {
 		scorer = openai.NewScorer(cfg.Models.Scorer, nil)
-		sizer = scorer
 	}
 	cheap, err := rank.Cheap(cfg.Rank.Cheap)
 	if err != nil {
 		return nil, fmt.Errorf("rank.cheap: %w", err)
 	}
-	var refine rank.Ranker
-	switch cfg.Rank.RefineModel(cfg.Models.Scorer) {
-	case "rerank":
-		refine = rank.Rerank{Scorer: scorer, Instruction: cfg.Rank.Instruction}
-	case "judge":
-		if generator.Judge == nil {
-			return nil, fmt.Errorf("rank.refine = \"judge\": the %s generator cannot answer yes/no with probabilities", cfg.Models.Generator.Provider)
-		}
-		refine = rank.Judge{Model: generator.Judge}
+	refineMode := cfg.Rank.RefineModel(cfg.Models.Scorer)
+	generator := newGenerator(cfg.Models.Generator)
+	if refineMode == "judge" && generator.Judge == nil {
+		return nil, fmt.Errorf("rank.refine = \"judge\": the %s generator cannot answer yes/no with probabilities", cfg.Models.Generator.Provider)
 	}
 	fetcher := fetch.New(nil, cfg.Read.AllowPrivate)
 	provider := search.NewSearXNG(cfg.Search.SearXNGURL, cfg.Search.Engines, nil).WithWeights(cfg.Search.Weights)
-	e := engine.New(provider, fetcher, extractor, sizer, engine.Config{
-		Sources:        cfg.Read.Sources,
-		FetchDeadline:  cfg.Read.Deadline.Duration,
-		ReadStart:      cfg.Read.Start,
-		Engines:        cfg.Search.Engines,
-		EngineWeights:  cfg.Search.Weights,
-		Instruction:    cfg.Rank.Instruction,
-		Cheap:          cheap,
-		Refine:         refine,
-		RefineDeadline: cfg.Rank.Deadline.Duration,
-	})
-	answerer := agent.New(generator, generator.Text, agent.Config{
-		Passages: cfg.Answer.Passages,
-		Sources:  cfg.Read.Sources,
-		Coverage: cfg.Answer.Coverage,
-		Deadline: cfg.Answer.Deadline.Duration,
-	})
-	// The synthesis has its own reading-time bound (none by default).
-	synthesis := answerer.WithDeadline(cfg.Research.AnswerDeadline.Duration)
-	researcher := research.New(generator, e, synthesis, fetcher.NewSession, e.RefineParallel, research.Config{
-		Rounds:   cfg.Research.Rounds,
-		Deadline: cfg.Research.Deadline.Duration,
-		Parallel: cfg.Research.Parallel,
-	})
-	a := &app{engine: e, fetcher: fetcher, answerer: answerer, researcher: researcher, language: cfg.Search.Language}
-	if cfg.Search.Reformulate == "fallback" {
-		a.reformulator = answerer
+	newEngine := func(model generatorModel) *engine.Engine {
+		// With a scorer, passage sizes and reranking stay independent of the generator.
+		var sizer passages.Sizer = passages.ContextShare{Generator: model, Text: model.Text, Pages: cfg.Read.Sources}
+		if scorer != nil {
+			sizer = scorer
+		}
+		var refine rank.Ranker
+		switch refineMode {
+		case "rerank":
+			refine = rank.Rerank{Scorer: scorer, Instruction: cfg.Rank.Instruction}
+		case "judge":
+			refine = rank.Judge{Model: model.Judge}
+		}
+		return engine.New(provider, fetcher, extractor, sizer, engine.Config{
+			Sources:        cfg.Read.Sources,
+			FetchDeadline:  cfg.Read.Deadline.Duration,
+			ReadStart:      cfg.Read.Start,
+			Engines:        cfg.Search.Engines,
+			EngineWeights:  cfg.Search.Weights,
+			Instruction:    cfg.Rank.Instruction,
+			Cheap:          cheap,
+			Refine:         refine,
+			RefineDeadline: cfg.Rank.Deadline.Duration,
+		})
+	}
+	newApp := func(id string, model generatorModel, e *engine.Engine) *app {
+		answerer := agent.New(model, model.Text, agent.Config{
+			Passages: cfg.Answer.Passages,
+			Sources:  cfg.Read.Sources,
+			Coverage: cfg.Answer.Coverage,
+			Deadline: cfg.Answer.Deadline.Duration,
+		})
+		synthesis := answerer.WithDeadline(cfg.Research.AnswerDeadline.Duration)
+		researcher := research.New(model, e, synthesis, fetcher.NewSession, e.RefineParallel, research.Config{
+			Rounds:   cfg.Research.Rounds,
+			Deadline: cfg.Research.Deadline.Duration,
+			Parallel: cfg.Research.Parallel,
+		})
+		a := &app{engine: e, fetcher: fetcher, answerer: answerer, researcher: researcher, language: cfg.Search.Language, model: id}
+		if cfg.Search.Reformulate == "fallback" {
+			a.reformulator = answerer
+		}
+		return a
+	}
+
+	e := newEngine(generator)
+	a := newApp(cfg.Models.Generator.Model, generator, e)
+	a.listModels = generator.ListModels
+	a.variant = func(id string) *app {
+		endpoint := cfg.Models.Generator
+		endpoint.Model = id
+		// A manually configured context size belongs to the default model.
+		endpoint.ContextTokens = 0
+		model := newGenerator(endpoint)
+		selectedEngine := e
+		if scorer == nil || refineMode == "judge" {
+			selectedEngine = newEngine(model)
+		}
+		return newApp(id, model, selectedEngine)
 	}
 	return a, nil
 }
 
-// searchStarter starts search runs. Each run gets its own page cache until
-// conversations exist (block 4): then the cache belongs to the conversation.
+func (a *app) models(ctx context.Context) ([]llm.ModelOption, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	models, err := a.listModels(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", llm.ErrModelListUnavailable, err)
+	}
+	valid := make([]llm.ModelOption, 0, len(models))
+	seen := make(map[string]bool, len(models))
+	for _, model := range models {
+		if model.ID == "" || seen[model.ID] {
+			continue
+		}
+		seen[model.ID] = true
+		valid = append(valid, model)
+	}
+	slices.SortFunc(valid, func(a, b llm.ModelOption) int { return strings.Compare(a.ID, b.ID) })
+	return valid, nil
+}
+
+func (a *app) forModel(ctx context.Context, id string) (*app, error) {
+	if id == "" || id == a.model {
+		return a, nil
+	}
+	models, err := a.models(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, model := range models {
+		if model.ID == id {
+			return a.variant(id), nil
+		}
+	}
+	return nil, llm.ErrUnknownModel
+}
+
+// searchStarter starts search runs. Each run gets its own page cache.
 // A search asked to answer (in.Answer) goes on to the agent once its
 // passages are ranked.
 func (a *app) searchStarter(manager *runs.Manager) func(context.Context, engine.SearchInput) (string, error) {
 	return func(ctx context.Context, in engine.SearchInput) (string, error) {
+		selected, err := a.forModel(ctx, in.Model)
+		if err != nil {
+			return "", err
+		}
+		in.Model = selected.model
 		if in.Language == "" {
 			in.Language = a.language
 		}
@@ -120,14 +185,14 @@ func (a *app) searchStarter(manager *runs.Manager) func(context.Context, engine.
 			// Reading and ranking end when the user asks for an answer with
 			// what was found (runs.Gathering): it is kept and answered from.
 			gathering := runs.Gathering(ctx)
-			found, err := a.engine.SearchOrReformulate(gathering, run, in, a.fetcher.NewSession(), a.reformulator)
+			found, err := selected.engine.SearchOrReformulate(gathering, run, in, selected.fetcher.NewSession(), selected.reformulator)
 			if err != nil && ctx.Err() == nil && errors.Is(context.Cause(gathering), runs.ErrConcluded) {
 				err = nil
 			}
 			if err != nil || !in.Answer {
 				return err
 			}
-			return a.answerer.Answer(ctx, run, in.Query, found)
+			return selected.answerer.Answer(ctx, run, in.Query, found)
 		})
 	}
 }
@@ -135,11 +200,16 @@ func (a *app) searchStarter(manager *runs.Manager) func(context.Context, engine.
 // researchStarter starts advanced-mode runs.
 func (a *app) researchStarter(manager *runs.Manager) func(context.Context, research.Input) (string, error) {
 	return func(ctx context.Context, in research.Input) (string, error) {
+		selected, err := a.forModel(ctx, in.Model)
+		if err != nil {
+			return "", err
+		}
+		in.Model = selected.model
 		if in.Language == "" {
 			in.Language = a.language
 		}
 		return manager.Start(ctx, "research", in, func(ctx context.Context, run *runs.Run) error {
-			return a.researcher.Run(ctx, run, in)
+			return selected.researcher.Run(ctx, run, in)
 		})
 	}
 }

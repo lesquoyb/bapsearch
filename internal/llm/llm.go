@@ -78,6 +78,17 @@ type ModelInfo struct {
 	ContextSource string
 }
 
+// ModelOption identifies a model advertised by the configured provider.
+type ModelOption struct {
+	ID   string `json:"id"`
+	Name string `json:"name,omitempty"`
+}
+
+var (
+	ErrUnknownModel         = errors.New("unknown generator model")
+	ErrModelListUnavailable = errors.New("generator model list unavailable")
+)
+
 // TokenCount is the size of a prompt.
 type TokenCount struct {
 	Tokens int

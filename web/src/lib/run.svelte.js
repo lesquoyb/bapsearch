@@ -308,6 +308,12 @@ export class Run {
 }
 
 // API calls. Actions are POSTs; reads are plain GETs done once, on demand.
+export async function listModels() {
+  const response = await fetch('/api/models');
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.json();
+}
+
 export async function startSearch(input) {
   const resp = await fetch('/api/search', {
     method: 'POST',

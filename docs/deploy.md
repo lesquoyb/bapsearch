@@ -84,14 +84,46 @@ cp .env.example .env
 6. Start: `docker compose up -d --build`, then check the model servers:
    `docker compose exec bapsearch /bapsearch check`.
 
-### GPUs, other model servers
+### NVIDIA GPU
 
-The generator and reranker are plain OpenAI-compatible endpoints: replace the
-two llama.cpp services by `ghcr.io/ggml-org/llama.cpp:server-cuda` (with
-`deploy.resources.reservations.devices`), Ollama or vLLM, or remove them and
-point `deploy/bapsearch.toml` at servers you already run. With several slots
-on a GPU, bapsearch measures at start-up whether scoring passages in parallel
-pays off and uses it only if it does.
+Complete the standard setup above on a Linux host with Docker Compose, an
+NVIDIA GPU, a compatible driver and the
+[NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
+Verify that Docker can see the GPU before deploying:
+
+```sh
+docker run --rm --gpus all ubuntu nvidia-smi
+```
+
+Run the base stack with the [GPU override](../deploy/compose.gpu.yaml). From
+`deploy/`:
+
+```sh
+docker compose -f compose.yaml -f compose.gpu.yaml config --quiet
+docker compose -f compose.yaml -f compose.gpu.yaml up -d --build
+docker compose -f compose.yaml -f compose.gpu.yaml logs --tail=100 generator reranker
+docker compose -f compose.yaml -f compose.gpu.yaml exec bapsearch /bapsearch check
+```
+
+The override swaps both model services to the CUDA build of llama.cpp. Check
+their logs for CUDA device detection and layers offloaded to the GPU. Account
+settings, hostnames and persisted data are the same as in the base stack.
+
+Both models can share one card and compete for its memory. Set
+`GENERATOR_GPU_LAYERS` or `RERANKER_GPU_LAYERS` in `.env` to limit the layers
+loaded into VRAM, for example `RERANKER_GPU_LAYERS=12`. Use `0` to keep that
+model's layers on the CPU, or reduce `GENERATOR_CONTEXT` if the context takes
+too much memory. On a multi-GPU host, you can replace `count: 1` with
+`device_ids: ["0"]` for the first model and `device_ids: ["1"]` for the second.
+See [Docker's GPU reservation options](https://docs.docker.com/compose/how-tos/gpu-support/).
+
+### External model servers
+
+You can use model servers you already run, such as Ollama or vLLM. Remove
+the corresponding model services and their `depends_on` entries, and set
+their URLs in `deploy/bapsearch.toml`. The scorer needs a `/rerank` endpoint.
+With several inference slots, bapsearch measures at startup whether scoring
+passages in parallel pays off.
 
 ### Hosted generator (Claude, Gemini)
 
@@ -103,6 +135,35 @@ pages), so it reaches the provider too; the reranker stays on the internal
 `models` network. What leaves the machine: the question, the passages given
 to the answer, and in the advanced mode the plan and reformulation prompts.
 The decisions (which passage answers) stay local.
+
+### Choosing a generation model
+
+The **Generation model** menu refreshes when you open **Options**. On a phone,
+open **Menu**. The browser asks bapsearch for the configured provider's catalog.
+Each search keeps its chosen model for reformulation, synthesis, coverage and
+any deep research started from its results. The configured scorer is shared
+by all searches, including when it runs on a separate GPU service. If you use
+`rank.refine = "judge"` instead of a scorer, the selected generator also judges
+the passages.
+
+| Provider | Where the choices come from | Reasoning setting in `models.generator.extra_body` |
+|---|---|---|
+| Ollama and other OpenAI-compatible servers | [`GET /v1/models`](https://docs.ollama.com/api/openai-compatibility). The standard list may also include models unsuitable for chat. | `reasoning_effort` when the endpoint and model support it. [Ollama controls](https://docs.ollama.com/capabilities/thinking) |
+| Anthropic | [Claude Models API](https://platform.claude.com/docs/en/api/models/list) for the configured account. | `output_config = { effort = "low" }` on models that support it. [Claude effort](https://platform.claude.com/docs/en/build-with-claude/effort) |
+| Gemini | [Gemini Models API](https://ai.google.dev/api/models), filtered to models advertising `generateContent`. | `reasoning_effort` through the OpenAI-compatible API. Google maps it to a level or a token budget depending on the model. [Gemini thinking controls](https://ai.google.dev/gemini-api/docs/openai#thinking) |
+
+The model selector uses one configured provider and endpoint. The default comes
+from `[models.generator].model`, or `BAPSEARCH_GENERATOR_MODEL` when set. An
+Ollama deployment can map its `OLLAMA_MODEL` environment variable to that value.
+If the catalog is unavailable, you can still start a search with the default.
+Install or remove models through the provider itself.
+
+Reasoning settings still apply through the server configuration, so use values
+supported by the models offered to users. The browser currently selects a model
+only. Bapsearch discovers the selected model's context separately. A configured
+`context_tokens` override applies to the default model.
+If Ollama needs to load a selected model before it can report the context,
+bapsearch loads it with an empty request. The first answer can take longer.
 
 ### Authentik or another proxy
 

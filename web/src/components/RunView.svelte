@@ -64,6 +64,7 @@
     try {
       const input = { query: run.input.query, from: id };
       if (run.input.language) input.language = run.input.language;
+      if (run.input.model) input.model = run.input.model;
       onopen(await startResearch(input));
     } catch (e) {
       researchError = e.message;

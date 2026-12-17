@@ -167,6 +167,7 @@ func serve(args []string) error {
 	startResearch := a.researchStarter(manager)
 	server.EnableSearch(start)
 	server.EnableResearch(startResearch)
+	server.EnableModels(a.model, a.models)
 	server.EnableHistory(st)
 	// The pictures of the results, relayed: the browser contacts no other site.
 	server.EnableImages(a.fetcher, cfg.Read.Deadline.Duration)

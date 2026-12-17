@@ -1,5 +1,9 @@
 export default {
   "interfaceLanguage": "Interface language",
+  "generatorModel": "Generation model",
+  "defaultModelNamed": "Default ({model})",
+  "modelsLoading": "Finding available models…",
+  "modelsUnavailable": "Could not refresh the model list. You can still use the default.",
   "skipResults": "Skip to results",
   "skipContent": "Skip to content",
   "newSearch": "bapsearch — New search",

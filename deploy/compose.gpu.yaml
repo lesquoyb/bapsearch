@@ -1,0 +1,29 @@
+# Optional NVIDIA GPU support for the standard Docker Compose deployment.
+# From deploy/: docker compose -f compose.yaml -f compose.gpu.yaml up -d --build
+# The Linux host needs an NVIDIA driver and NVIDIA Container Toolkit.
+# Only the two model servers get GPU access. Both can use the same GPU.
+services:
+  generator:
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda
+    environment:
+      # Use auto, all or a number of layers. Lower this to save GPU memory.
+      LLAMA_ARG_N_GPU_LAYERS: ${GENERATOR_GPU_LAYERS:-auto}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  reranker:
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda
+    environment:
+      LLAMA_ARG_N_GPU_LAYERS: ${RERANKER_GPU_LAYERS:-auto}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

@@ -24,6 +24,28 @@ type fake struct {
 	headers   map[string]string // path → the key header it got
 }
 
+func TestListModelsUsesGeminiNativeCapabilities(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1beta/models" || r.Header.Get("x-goog-api-key") != "test-key" {
+			t.Errorf("unexpected catalog request: %s %s", r.Method, r.URL)
+		}
+		switch r.URL.Query().Get("pageToken") {
+		case "":
+			io.WriteString(w, `{"models":[{"name":"models/embed","supportedGenerationMethods":["embedContent"]}],"nextPageToken":"page two"}`)
+		case "page two":
+			io.WriteString(w, `{"models":[{"name":"models/gemini-chat","displayName":"Gemini Chat","supportedGenerationMethods":["generateContent","countTokens"]}]}`)
+		default:
+			t.Error("unexpected pagination token")
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer server.Close()
+	models, err := NewGenerator(config.Endpoint{BaseURL: server.URL + "/v1beta/openai", APIKey: "test-key"}, nil).ListModels(context.Background())
+	if err != nil || len(models) != 1 || models[0].ID != "gemini-chat" || models[0].Name != "Gemini Chat" {
+		t.Fatalf("models = %+v, %v", models, err)
+	}
+}
+
 func newFake(t *testing.T) (*fake, *httptest.Server) {
 	f := &fake{headers: map[string]string{}}
 	mux := http.NewServeMux()

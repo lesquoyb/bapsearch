@@ -4,7 +4,7 @@
   import { provideI18n } from './lib/i18n-context.js';
   import RunView from './components/RunView.svelte';
   import History from './components/History.svelte';
-  import { startSearch } from './lib/run.svelte.js';
+  import { listModels, startSearch } from './lib/run.svelte.js';
 
   // The route lives in the hash (#/run/<id>), so a reload or a shared link
   // reopens the run, replayed from the server's journal.
@@ -24,6 +24,11 @@
   let error = $state('');
   let showHistory = $state(false);
   let optionsOpen = $state(false);
+  let model = $state('');
+  let defaultModel = $state('');
+  let modelOptions = $state([]);
+  let modelsLoading = $state(false);
+  let modelsUnavailable = $state(false);
 
   $effect(() => localStorage.setItem('bapsearch.answer', String(answer)));
   $effect(() => localStorage.setItem('bapsearch.language', language));
@@ -52,6 +57,25 @@
     void search();
   }
 
+  async function loadModels() {
+    if (modelsLoading) return;
+    modelsLoading = true;
+    modelsUnavailable = false;
+    try {
+      const catalog = await listModels();
+      defaultModel = catalog.default;
+      if (catalog.available) {
+        modelOptions = catalog.models.filter((option) => option.id !== defaultModel);
+      } else {
+        modelsUnavailable = true;
+      }
+    } catch {
+      modelsUnavailable = true;
+    } finally {
+      modelsLoading = false;
+    }
+  }
+
   async function search() {
     const q = query.trim();
     if (!q || starting) return;
@@ -61,6 +85,7 @@
     try {
       const input = { query: q, answer };
       if (language) input.language = language;
+      if (model) input.model = model;
       const id = await startSearch(input);
       const url = new URL(location.href);
       url.hash = `#/run/${encodeURIComponent(id)}`;
@@ -101,10 +126,25 @@
   <form onsubmit={submit} role="search"><label class="query-field"><span class="sr-only">{t('searchField')}</span><input type="search" name="q" bind:value={query} placeholder={t('searchPlaceholder')} autocomplete="off" /></label><button class="search-submit" type="submit" disabled={starting || !query.trim()}><span>{starting ? t('searching') : t('search')}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6" /></svg></button></form>
   <div class="header-tools">
     <button class="link history-trigger" type="button" onclick={() => (showHistory = !showHistory)} aria-expanded={showHistory}>{t('history')}</button>
-    <details class="toolbar-options" bind:open={optionsOpen}>
+    <details class="toolbar-options" bind:open={optionsOpen} ontoggle={(event) => { if (event.currentTarget.open) void loadModels(); }}>
       <summary><span class="desktop-label">{t('options')}</span><span class="mobile-label">{t('menu')}</span></summary>
       <div class="options">
         <label><input type="checkbox" bind:checked={answer} /> {t('citedAnswer')}</label>
+        <div class="model-option">
+          <label for="generator-model">{t('generatorModel')}</label>
+          <select id="generator-model" bind:value={model}>
+            <option value="">{defaultModel ? t('defaultModelNamed', { model: defaultModel }) : t('default')}</option>
+            {#if model && !modelOptions.some((option) => option.id === model)}
+              <option value={model} disabled>{model}</option>
+            {/if}
+            {#each modelOptions as option (option.id)}
+              <option value={option.id}>{option.name || option.id}</option>
+            {/each}
+          </select>
+          {#if modelsLoading || modelsUnavailable}
+            <span class="small muted" role="status">{t(modelsLoading ? 'modelsLoading' : 'modelsUnavailable')}</span>
+          {/if}
+        </div>
         <label>
           {t('searchLanguage')}
           <select bind:value={language}>

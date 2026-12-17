@@ -72,6 +72,7 @@
         <span class="error">{t('missingCitations', { numbers: run.answerDone.invalid.join(', ') })}</span>
       {/if}
       {#if run.answerDone}
+        {#if run.input.model}<span class="muted" title={t('generatorModel')}>{run.input.model}</span>{/if}
         <span class="muted">
           {t('answerTiming', { first: (run.answerDone.first_token_ms / 1000).toFixed(1), total: (run.answerDone.duration_ms / 1000).toFixed(1) })}
         </span>

@@ -68,6 +68,17 @@ func BaseURL(raw string) string {
 	return strings.TrimSuffix(base, "/v1")
 }
 
+// ListModels returns the models available through this Messages API account.
+func (g *Generator) ListModels(ctx context.Context) ([]llm.ModelOption, error) {
+	var models []llm.ModelOption
+	pages := g.client.Models.ListAutoPaging(ctx, sdk.ModelListParams{})
+	for pages.Next() {
+		model := pages.Current()
+		models = append(models, llm.ModelOption{ID: model.ID, Name: model.DisplayName})
+	}
+	return models, convertError(pages.Err())
+}
+
 // Info implements llm.Generator: the context window (max_input_tokens) and
 // the output limit of the configured model, from the Models API. A
 // context_tokens setting overrides the window. Nothing is guessed.

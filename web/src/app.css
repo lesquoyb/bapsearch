@@ -70,3 +70,18 @@
 @media(max-width:950px){.reading{display:none}.search-submit{min-width:44px;min-height:44px}.toolbar-options>summary{min-height:44px;min-width:44px}.result-reference{width:44px;height:44px;min-height:44px;margin-left:8px}.inline-passage .link{display:none}.options label,.options select{min-height:44px}.inline-passage{scroll-margin-top:72px}}
 
 @media(max-width:950px){.brand{min-height:44px}.query-field{padding:0}.query-field input{min-height:44px}.results h2{margin:3px 0}.results h2 a{display:inline-flex;align-items:center;min-height:44px}.active .result-reference{border:10px solid var(--paper)}}
+
+.options .model-option {
+  display: grid;
+  gap: 6px;
+}
+.options .model-option label {
+  min-height: 0;
+}
+.options .model-option select {
+  width: 100%;
+  max-width: none;
+}
+.answer-meta {
+  overflow-wrap: anywhere;
+}

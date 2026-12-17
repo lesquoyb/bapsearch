@@ -92,6 +92,7 @@ func New(provider search.Provider, fetcher *fetch.Fetcher, extractor extract.Ext
 type SearchInput struct {
 	Query    string `json:"query"`
 	Language string `json:"language,omitempty"`
+	Model    string `json:"model,omitempty"` // generator for this run
 	// Need is what the passages must answer, when it differs from the
 	// words searched for (the advanced mode searches keywords for a
 	// sub-question). Empty: the query.

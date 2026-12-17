@@ -16,6 +16,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -68,6 +70,38 @@ func NativeBase(base string) string {
 
 func (g *Generator) modelURL() string {
 	return g.native + "/models/" + strings.TrimPrefix(g.cfg.Model, "models/")
+}
+
+// ListModels uses Gemini's native catalog to select models that expose
+// generateContent.
+func (g *Generator) ListModels(ctx context.Context) ([]llm.ModelOption, error) {
+	var models []llm.ModelOption
+	query := url.Values{"pageSize": {"100"}}
+	for {
+		var page struct {
+			Models []struct {
+				Name        string   `json:"name"`
+				DisplayName string   `json:"displayName"`
+				Methods     []string `json:"supportedGenerationMethods"`
+			} `json:"models"`
+			Next string `json:"nextPageToken"`
+		}
+		if err := g.call(ctx, http.MethodGet, g.native+"/models?"+query.Encode(), nil, &page); err != nil {
+			return nil, err
+		}
+		for _, model := range page.Models {
+			if slices.Contains(model.Methods, "generateContent") {
+				models = append(models, llm.ModelOption{ID: strings.TrimPrefix(model.Name, "models/"), Name: model.DisplayName})
+			}
+		}
+		if page.Next == "" {
+			return models, nil
+		}
+		if page.Next == query.Get("pageToken") {
+			return nil, fmt.Errorf("gemini: repeated model catalog page token")
+		}
+		query.Set("pageToken", page.Next)
+	}
 }
 
 // Info implements llm.Generator: inputTokenLimit from models.get, unless

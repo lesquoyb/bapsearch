@@ -3,10 +3,12 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/lesquoyb/bapsearch/internal/engine"
+	"github.com/lesquoyb/bapsearch/internal/llm"
 	"github.com/lesquoyb/bapsearch/internal/research"
 )
 
@@ -31,8 +33,7 @@ func (s *Server) EnableSearch(start SearchStarter) {
 		}
 		id, err := start(r.Context(), in)
 		if err != nil {
-			s.logger.Error("search_start", "error", err)
-			writeJSONError(w, http.StatusInternalServerError, "could not start the search")
+			s.writeStartError(w, "search", err)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -63,8 +64,7 @@ func (s *Server) EnableResearch(start ResearchStarter) {
 		}
 		id, err := start(r.Context(), in)
 		if err != nil {
-			s.logger.Error("research_start", "error", err)
-			writeJSONError(w, http.StatusInternalServerError, "could not start the research")
+			s.writeStartError(w, "research", err)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -72,4 +72,17 @@ func (s *Server) EnableResearch(start ResearchStarter) {
 		w.WriteHeader(http.StatusAccepted)
 		json.NewEncoder(w).Encode(map[string]string{"run_id": id, "events": "/api/runs/" + id + "/events"})
 	})
+}
+
+func (s *Server) writeStartError(w http.ResponseWriter, kind string, err error) {
+	switch {
+	case errors.Is(err, llm.ErrUnknownModel):
+		writeJSONError(w, http.StatusBadRequest, "This model is no longer available. Choose another model or use the default.")
+	case errors.Is(err, llm.ErrModelListUnavailable):
+		s.logger.Warn("model_list_failed", "error", err)
+		writeJSONError(w, http.StatusBadGateway, "Could not check the selected model. Retry or use the default model.")
+	default:
+		s.logger.Error(kind+"_start", "error", err)
+		writeJSONError(w, http.StatusInternalServerError, "could not start the "+kind)
+	}
 }

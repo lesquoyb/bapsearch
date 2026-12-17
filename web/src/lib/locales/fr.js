@@ -1,5 +1,9 @@
 export default {
   "interfaceLanguage": "Langue de l’interface",
+  "generatorModel": "Modèle de génération",
+  "defaultModelNamed": "Modèle par défaut ({model})",
+  "modelsLoading": "Recherche des modèles disponibles…",
+  "modelsUnavailable": "La liste des modèles est indisponible. Le modèle par défaut reste accessible.",
   "skipResults": "Aller aux résultats",
   "skipContent": "Aller au contenu",
   "newSearch": "bapsearch — Nouvelle recherche",
