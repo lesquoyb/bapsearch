@@ -261,6 +261,24 @@ func TestCoverageFailureKeepsTheAnswer(t *testing.T) {
 	}
 }
 
+func TestEmptyOrEchoedAnswerSkipsCoverage(t *testing.T) {
+	const question = "What is the capital of Senegal?"
+	for _, reply := range []string{"", " \n ", "what is the capital of Senegal"} {
+		gen := &fakeGen{context: 4000, deltas: []string{reply}}
+		a := New(gen, wordCounter{}, Config{Passages: PassagesAll, Sources: 8, Coverage: CoverageGenerator})
+		rec := &recorder{}
+		found := engine.Found{Passages: []engine.RankedPassage{passage("https://a", 0, "Dakar is the capital.", nil)}}
+		if err := a.Answer(context.Background(), rec, question, found); err != nil {
+			t.Fatal(err)
+		}
+		none := rec.of(EventAnswerNone)
+		if len(none) != 1 || none[0].(AnswerNone).Reason != "the model returned no answer" ||
+			len(rec.of(EventAnswerDone)) != 0 || len(gen.requests) != 1 {
+			t.Fatalf("reply %q: events %+v, requests %d", reply, rec.events, len(gen.requests))
+		}
+	}
+}
+
 func TestCited(t *testing.T) {
 	cases := map[string][]int{
 		"a [1] b [2][3]":       {1, 2, 3},

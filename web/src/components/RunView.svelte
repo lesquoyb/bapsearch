@@ -2,8 +2,8 @@
   import { useI18n } from '../lib/i18n-context.js';
 
   const { t } = useI18n();
-  import { onDestroy, tick } from 'svelte';
-  import { summaryState } from '../lib/presentation.js';
+  import { onDestroy, tick, untrack } from 'svelte';
+  import { citedSources, summaryState } from '../lib/presentation.js';
   import { Run, cancelRun, concludeRun, getFeedback, sendFeedback, startResearch } from '../lib/run.svelte.js';
   import Answer from './Answer.svelte';
   import Results from './Results.svelte';
@@ -55,7 +55,8 @@
   }
 
   $effect(() => {
-    if (run.input?.query) onInput?.(run.input);
+    const input = run.input;
+    if (input?.query) untrack(() => onInput?.(input));
   });
 
   let researchError = $state('');
@@ -81,14 +82,18 @@
   let selectedRef = $state(null);
   let mobileSummaryOpen = $state(false);
   let resultsComponent;
+  let passageHeading = $state();
   const wantsAnswer = $derived(Boolean(run.input.answer || run.kind === 'research'));
   const runError = $derived(run.error || (run.errorKey ? t(run.errorKey) : ''));
   const summary = $derived(summaryState(run, t));
+  const citations = $derived(citedSources(run));
   const selected = $derived.by(() => {
     if (selectedKey) return run.passages[selectedKey] || selectedRef;
-    const source = run.budget?.sources?.[0];
-    if (source && run.passages[`${source.index}@${source.url}`]) return run.passages[`${source.index}@${source.url}`];
-    return run.ranked.find((p) => p.passage)?.passage || Object.values(run.passages)[0];
+    if (wantsAnswer) {
+      const source = citations[0];
+      return source && (run.passages[`${source.index}@${source.url}`] || source);
+    }
+    return run.ranked.find((p) => p.passage && p.relevant !== false)?.passage;
   });
   const selectedSource = $derived(run.budget?.sources?.find((s) => s.url === selected?.url && s.index === selected?.index));
   async function selectPassage(p) {
@@ -99,16 +104,25 @@
       mobileSummaryOpen = false;
       await tick();
       await resultsComponent?.reveal(p);
+    } else {
+      await tick();
+      passageHeading?.focus({ preventScroll: true });
+      passageHeading?.scrollIntoView({ block: 'nearest' });
     }
   }
   function selectCitation(n) { selectPassage(run.sourcesByN[n]); }
+
+  function showMobileSummary(event) {
+    const panel = event.currentTarget;
+    if (panel.open && panel.getBoundingClientRect().top < 0) panel.scrollIntoView({ block: 'start' });
+  }
 </script>
 
 <section class="run">
   {#if wantsAnswer}
-    <details class="mobile-summary" bind:open={mobileSummaryOpen} data-state={summary.state}>
+    <details class="mobile-summary" bind:open={mobileSummaryOpen} data-state={summary.state} ontoggle={showMobileSummary}>
       <summary aria-label={`${summary.label} — ${mobileSummaryOpen ? t('collapse') : t('expand')}`}><span class="summary-state" role="status" aria-live="polite">{summary.label}</span><span class="summary-toggle">{mobileSummaryOpen ? t('collapse') : run.answer ? t('readAnswer') : t('view')}</span></summary>
-      <div class="mobile-answer"><Answer {run} {feedback} {give} {opened} onselect={selectCitation} prefix="mobile" />
+      <div class="mobile-answer"><Answer {run} {citations} {feedback} {give} {opened} onselect={selectCitation} prefix="mobile" />
         {#if runError}<p class="error">{runError}</p>{/if}
         {#if run.unanswered && !run.running}<button type="button" onclick={research}>{t('deepResearch')}</button>{#if researchError}<p class="error">{researchError}</p>{/if}{/if}
       </div>
@@ -159,27 +173,20 @@
       <Details {run} {feedback} {give} />
       {#if feedbackError}<p class="error" role="alert">{t(feedbackError.key, feedbackError)}</p>{/if}
     </section>
-    <aside class="reading" aria-label={t('selectedPassage')}><div class="reading-inner">
-      <h2 class="reading-heading">{t('selectedPassage')}</h2>
-      {#if selected}
-        <article class="selected-passage"><h3>{selected.title || selected.url}</h3><div class="passage-origin">{#if selectedSource}<span class="source-number">{selectedSource.n}</span>{/if}<a href={selected.url} target="_blank" rel="noopener noreferrer" onclick={() => opened(selected.url)}>{new URL(selected.url).hostname}</a></div>
-        {#if selected.section?.length}<p class="muted small">{selected.section.join(' › ')}</p>{/if}{#if selected.body}<!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard users must be able to scroll this bounded text) -->
-        <blockquote role="region" tabindex="0" aria-label={t('selectedPassageText')}>{selected.body}</blockquote>{:else}<p class="passage-placeholder">{t('passageNotStored')}</p>{/if}
-        <span class="thumbs small" role="group" aria-label={t('passageFeedback')}><button type="button" class:on={feedback[`passage:${selected.index}@${selected.url}`] === 1} onclick={() => give({ target: 'passage', url: selected.url, index: selected.index, value: 1 })}>{t('helpful')}</button><button type="button" class:on={feedback[`passage:${selected.index}@${selected.url}`] === -1} onclick={() => give({ target: 'passage', url: selected.url, index: selected.index, value: -1 })}>{t('notHelpful')}</button></span></article>
-      {:else}<p class="passage-placeholder">{run.running ? t('waitingForPassages') : t('noPassages')}</p>{/if}
-      {#if wantsAnswer}<section class="desktop-answer"><h2>{t('answerHeading')}</h2><Answer {run} {feedback} {give} {opened} onselect={selectCitation} prefix="desktop" />
+    <aside class="reading" aria-label={wantsAnswer ? t('answerHeading') : t('selectedPassage')}>
+      {#if wantsAnswer}<section class="desktop-answer"><h2>{t('answerHeading')}</h2><Answer {run} {citations} {feedback} {give} {opened} onselect={selectCitation} prefix="desktop" />
   {#if run.unanswered && run.kind === 'search' && !run.running}
     <aside class="offer">
+      {#if run.coverage}
       <p>
-        {#if run.none}
-          {t('noSupportingPassage')}
-        {:else if run.coverage?.answered === 'no'}
+        {#if run.coverage.answered === 'no'}
           {t('answerInsufficient')}
         {:else}
           {t('answerPartial')}
         {/if}
-        {#if run.coverage?.missing} {t('missing', { details: run.coverage.missing })}{/if}
+        {#if run.coverage.missing} {t('missing', { details: run.coverage.missing })}{/if}
       </p>
+      {/if}
       <button type="button" onclick={research}>{t('deepResearch')}</button>
       <span class="muted">{t('deepResearchHint')}</span>
       {#if researchError}<p class="error">{researchError}</p>{/if}
@@ -189,6 +196,19 @@
 
 
 </section>{/if}
-    </div></aside>
+      {#if selected}
+        <section class="selected-passage">
+          <h2 class="reading-heading" tabindex="-1" bind:this={passageHeading}>{t('selectedPassage')}</h2>
+          <h3>{selected.title || selected.url}</h3>
+          <div class="passage-origin">{#if selectedSource}<span class="source-number">{selectedSource.n}</span>{/if}<a href={selected.url} target="_blank" rel="noopener noreferrer" onclick={() => opened(selected.url)}>{new URL(selected.url).hostname}</a></div>
+          {#if selected.section?.length}<p class="muted small">{selected.section.join(' › ')}</p>{/if}
+          {#if selected.body}<blockquote>{selected.body}</blockquote>{:else}<p class="passage-placeholder">{t('passageNotStored')}</p>{/if}
+          <div class="feedback-control"><span>{t('passageFeedback')}</span><span class="thumbs small" role="group" aria-label={t('passageFeedback')}>
+            <button type="button" class:on={feedback[`passage:${selected.index}@${selected.url}`] === 1} aria-pressed={feedback[`passage:${selected.index}@${selected.url}`] === 1} onclick={() => give({ target: 'passage', url: selected.url, index: selected.index, value: 1 })}>{t('helpful')}</button>
+            <button type="button" class:on={feedback[`passage:${selected.index}@${selected.url}`] === -1} aria-pressed={feedback[`passage:${selected.index}@${selected.url}`] === -1} onclick={() => give({ target: 'passage', url: selected.url, index: selected.index, value: -1 })}>{t('notHelpful')}</button>
+          </span></div>
+        </section>
+      {:else if !wantsAnswer}<p class="passage-placeholder">{run.running ? t('waitingForPassages') : t('noPassages')}</p>{/if}
+    </aside>
   </div>
 </section>

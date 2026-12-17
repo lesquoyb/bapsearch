@@ -251,6 +251,8 @@ export class Run {
         break;
       case 'answer.none':
         this.none = d;
+        this.answer = '';
+        this.cited = [];
         break;
       case 'answer.status':
         this.serverStatus = d.status || '';
@@ -267,8 +269,8 @@ export class Run {
         break;
       case 'answer.done':
         this.answerDone = d;
-        this.answer = d.text ?? this.answer;
-        this.cited = d.cited || this.cited;
+        this.answer = (d.text ?? this.answer).trim();
+        this.cited = this.answer ? (d.cited || this.cited) : [];
         break;
       case 'coverage.checked':
         this.coverage = d;

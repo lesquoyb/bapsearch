@@ -4,8 +4,9 @@
   const i18n = useI18n();
   const { t } = i18n;
   import { tick } from 'svelte';
-  import { pagePassages } from '../lib/presentation.js';
+  import { orderedResults, pagePassages } from '../lib/presentation.js';
   let { run, feedback, give, opened, selected, onselect } = $props();
+  const results = $derived(orderedResults(run.results, run.ranking));
 
   let expanded = $state({});
   const passageNodes = new Map();
@@ -43,7 +44,7 @@
   const images = $derived.by(() => {
     const seen = new Set();
     const list = [];
-    for (const r of run.results) {
+    for (const r of results) {
       const image = run.pages[r.url]?.image || r.image;
       if (image && /^https?:\/\//.test(image) && !seen.has(image)) {
         seen.add(image);
@@ -66,7 +67,7 @@
 
 {#if run.results.length}
   <ol class="results">
-    {#each run.results as r (r.url)}
+    {#each results as r (r.url)}
       {@const page = run.pages[r.url]}
       {@const passages = pagePassages(run, r.url)}
       {@const source = run.budget?.sources?.find((s) => s.url === r.url)}

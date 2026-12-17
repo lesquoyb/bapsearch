@@ -223,6 +223,10 @@ func (a *Agent) Answer(ctx context.Context, run engine.Emitter, question string,
 	if err != nil {
 		return err
 	}
+	if emptyAnswer(question, done.Text) {
+		run.Emit(EventAnswerNone, AnswerNone{Reason: "the model returned no answer"})
+		return nil
+	}
 	run.Emit(EventAnswerDone, done)
 	if a.cfg.Coverage == CoverageGenerator {
 		coverage, err := a.CheckCoverage(ctx, question, done.Text)
@@ -236,6 +240,14 @@ func (a *Agent) Answer(ctx context.Context, run engine.Emitter, question string,
 		run.Emit(EventCoverageChecked, coverage)
 	}
 	return nil
+}
+
+func emptyAnswer(question, answer string) bool {
+	normalize := func(text string) string {
+		return strings.TrimRight(strings.Join(strings.Fields(text), " "), "?!.,؟")
+	}
+	query, reply := normalize(question), normalize(answer)
+	return reply == "" || strings.Contains(query, " ") && strings.EqualFold(reply, query)
 }
 
 // ErrNoneRelevant: in relevant mode, no passage was judged relevant (or
