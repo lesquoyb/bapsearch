@@ -40,12 +40,16 @@ type ServerConfig struct {
 	// request is served (keep the server private then: localhost, Tailscale,
 	// WireGuard).
 	UserHeader string `toml:"user_header"`
-	// TrustedProxies are the proxy's addresses or CIDR ranges: the user
+	// TrustedProxies are the proxy's IPs, CIDRs or dns:hostnames: the user
 	// header is believed from them only, and with a user header every other
 	// request is refused.
 	TrustedProxies []string `toml:"trusted_proxies"`
-	// MCPToken authenticates MCP clients (Authorization: Bearer). Empty: MCP
-	// answers only clients on this machine.
+	// AdminUsers lists authenticated proxy usernames allowed to manage defaults.
+	AdminUsers []string `toml:"admin_users"`
+	// RerankerRouter enables administration of the configured llama.cpp scorer.
+	RerankerRouter bool `toml:"reranker_router"`
+	// MCPToken is for servers without accounts. If empty, those servers
+	// allow only local MCP clients.
 	MCPToken string `toml:"mcp_token"`
 }
 
@@ -286,6 +290,8 @@ var envOverrides = map[string]func(*Config, string){
 	"BAPSEARCH_DATA_DIR":          func(c *Config, v string) { c.Server.DataDir = v },
 	"BAPSEARCH_USER_HEADER":       func(c *Config, v string) { c.Server.UserHeader = v },
 	"BAPSEARCH_TRUSTED_PROXIES":   func(c *Config, v string) { c.Server.TrustedProxies = strings.Split(v, ",") },
+	"BAPSEARCH_ADMIN_USERS":       func(c *Config, v string) { c.Server.AdminUsers = strings.Split(v, ",") },
+	"BAPSEARCH_RERANKER_ROUTER":   func(c *Config, v string) { c.Server.RerankerRouter = strings.EqualFold(v, "true") },
 	"BAPSEARCH_MCP_TOKEN":         func(c *Config, v string) { c.Server.MCPToken = v },
 	"BAPSEARCH_SEARXNG_URL":       func(c *Config, v string) { c.Search.SearXNGURL = v },
 	"BAPSEARCH_GENERATOR_URL":     func(c *Config, v string) { c.Models.Generator.BaseURL = v },
@@ -435,7 +441,7 @@ func (c Config) Validate() error {
 		problems = append(problems, "answer.deadline must not be negative (\"0s\": no time bound)")
 	}
 	if c.Server.UserHeader != "" && len(c.Server.TrustedProxies) == 0 {
-		problems = append(problems, "server.user_header needs server.trusted_proxies: the addresses the proxy connects from")
+		problems = append(problems, "server.user_header needs server.trusted_proxies: the proxy's addresses or dns:hostnames")
 	}
 	if c.Research.Rounds < 0 {
 		problems = append(problems, "research.rounds must not be negative (0: no bound)")

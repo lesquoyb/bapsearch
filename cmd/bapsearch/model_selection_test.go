@@ -7,11 +7,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/lesquoyb/bapsearch/internal/agent"
 	"github.com/lesquoyb/bapsearch/internal/api"
 	"github.com/lesquoyb/bapsearch/internal/config"
 	"github.com/lesquoyb/bapsearch/internal/events"
@@ -73,12 +75,15 @@ func TestSearchSelectsGeneratorWithoutChangingReranker(t *testing.T) {
 			}
 			json.NewEncoder(w).Encode(map[string]any{"results": results})
 		case "/v1/chat/completions":
-			var input struct{ Model string }
+			var input struct {
+				Model  string `json:"model"`
+				Effort string `json:"reasoning_effort"`
+			}
 			if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 				t.Errorf("decode generator request: %v", err)
 			}
 			w.Header().Set("Content-Type", "text/event-stream")
-			fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", input.Model+" [1]")
+			fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", strings.TrimSpace(input.Model+" [1] "+input.Effort))
 		default:
 			http.NotFound(w, r)
 		}
@@ -100,7 +105,8 @@ func TestSearchSelectsGeneratorWithoutChangingReranker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(t.TempDir())
+	dir := t.TempDir()
+	st, err := store.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,11 +115,25 @@ func TestSearchSelectsGeneratorWithoutChangingReranker(t *testing.T) {
 	manager := runs.NewManager(bus, st, nil)
 	defer manager.Shutdown(context.Background())
 	server := api.New(bus, manager, nil)
+	defaults, err := loadGenerationDefaults(dir, cfg.Models.Generator, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.defaultApp = defaults.currentApp
+	server.EnableGenerationAdmin(api.GenerationAdmin{
+		Users: []string{"alice"}, ConfiguredModel: a.model, Efforts: defaults.efforts,
+		Current: defaults.currentSettings, Update: defaults.update,
+	})
 	server.EnableSearch(a.searchStarter(manager))
-	server.EnableModels(a.model, a.models)
+	server.EnableModels(func() string { return a.currentDefault().model }, a.models)
+	auth := api.Auth{UserHeader: "Remote-User", Trusted: []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}}
+	handler := auth.Wrap(server.Handler())
 	request := func(method, path, body string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
-		server.Handler().ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Remote-User", "alice")
+		r.Header.Set("Content-Type", "application/json")
+		handler.ServeHTTP(w, r)
 		return w
 	}
 	if w := request(http.MethodGet, "/api/models", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"default":"default","models":[{"id":"alternate"},{"id":"default"}],"available":true`) {
@@ -134,7 +154,7 @@ func TestSearchSelectsGeneratorWithoutChangingReranker(t *testing.T) {
 		}
 		return response.ID
 	}
-	verify := func(id, model string, contextTokens int) {
+	verify := func(id, model, effort string, contextTokens int) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -160,7 +180,11 @@ func TestSearchSelectsGeneratorWithoutChangingReranker(t *testing.T) {
 						t.Errorf("wrong context for %s: %s", model, ev.Data)
 					}
 				case "answer.done":
-					answer = strings.Contains(string(ev.Data), model+" [1]")
+					var done agent.AnswerDone
+					if err := json.Unmarshal(ev.Data, &done); err != nil {
+						t.Fatal(err)
+					}
+					answer = done.Text == strings.TrimSpace(model+" [1] "+effort)
 				case "run.failed":
 					t.Fatalf("run failed: %s", ev.Data)
 				}
@@ -172,17 +196,39 @@ func TestSearchSelectsGeneratorWithoutChangingReranker(t *testing.T) {
 	}
 	chosen := start(`{"query":"backup","answer":true,"model":"alternate"}`)
 	defaultRun := start(`{"query":"backup","answer":true}`)
-	verify(chosen, "alternate", 8192)
-	verify(defaultRun, "default", 4096)
+	verify(chosen, "alternate", "", 8192)
+	verify(defaultRun, "default", "", 4096)
 	if reranks.Load() < 2 {
 		t.Fatalf("expected both runs to use the scorer, got %d calls", reranks.Load())
 	}
 	if ollamaLoads.Load() != 1 {
 		t.Fatalf("expected one promptless preload of the cold model, got %d", ollamaLoads.Load())
 	}
+	put := func(body string) *httptest.ResponseRecorder {
+		return request(http.MethodPut, "/api/admin/generation", body)
+	}
+	if w := put(`{"model":"removed","reasoning_effort":"low"}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("unknown default: %d %s", w.Code, w.Body)
+	}
+	if w := put(`{"model":"alternate","reasoning_effort":"invalid"}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("invalid effort: %d %s", w.Code, w.Body)
+	}
+	if w := put(`{"model":"alternate","reasoning_effort":"low"}`); w.Code != http.StatusOK {
+		t.Fatalf("save defaults: %d %s", w.Code, w.Body)
+	}
 	catalogOffline.Store(true)
-	if w := request(http.MethodGet, "/api/models", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"default":"default","models":[],"available":false`) {
+	if w := request(http.MethodGet, "/api/models", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"default":"alternate","models":[],"available":false,"can_admin":true`) {
 		t.Fatalf("unavailable catalog: %d %s", w.Code, w.Body)
 	}
-	verify(start(`{"query":"backup","answer":true}`), "default", 4096)
+	verify(start(`{"query":"backup","answer":true}`), "alternate", "low", 8192)
+	verify(start(`{"query":"backup","answer":true,"model":"default"}`), "default", "", 4096)
+
+	reloaded, err := loadGenerationDefaults(dir, cfg.Models.Generator, a)
+	if err != nil || reloaded.currentApp().model != "alternate" || reloaded.currentSettings().ReasoningEffort != "low" {
+		t.Fatalf("read persisted defaults: %v", err)
+	}
+	if w := put(`{"model":"","reasoning_effort":""}`); w.Code != http.StatusOK {
+		t.Fatalf("reset defaults: %d %s", w.Code, w.Body)
+	}
+	verify(start(`{"query":"backup","answer":true}`), "default", "", 4096)
 }

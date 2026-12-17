@@ -58,6 +58,10 @@ func Open(dir string) (*Store, error) {
 		write.Close()
 		return nil, err
 	}
+	if _, err := write.Exec(mcpTokenSchema); err != nil {
+		write.Close()
+		return nil, fmt.Errorf("creating MCP token storage: %w", err)
+	}
 
 	read, err := sql.Open("sqlite", dsn(path, true))
 	if err != nil {

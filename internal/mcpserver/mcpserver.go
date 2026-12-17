@@ -24,12 +24,13 @@ import (
 	"github.com/lesquoyb/bapsearch/internal/fetch"
 	"github.com/lesquoyb/bapsearch/internal/passages"
 	"github.com/lesquoyb/bapsearch/internal/research"
+	"github.com/lesquoyb/bapsearch/internal/runs"
 	"github.com/lesquoyb/bapsearch/internal/search"
 )
 
 // Deps is what the tools need.
 type Deps struct {
-	Engine  *engine.Engine
+	Engine  func() *engine.Engine
 	Fetcher *fetch.Fetcher
 	// Start starts a search run and returns its id; Bus delivers its events.
 	Start func(ctx context.Context, in engine.SearchInput) (string, error)
@@ -48,6 +49,16 @@ type Deps struct {
 // New builds the MCP server and its tools.
 func New(d Deps, version string) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "bapsearch", Title: "bapsearch web search", Version: version}, nil)
+	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if extra := req.GetExtra(); extra != nil && extra.TokenInfo != nil {
+				if user, ok := extra.TokenInfo.Extra["account"].(string); ok {
+					ctx = runs.WithUser(ctx, user)
+				}
+			}
+			return next(ctx, method, req)
+		}
+	})
 	t := tools{d}
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "search",
@@ -248,7 +259,7 @@ type ReadPageOutput struct {
 }
 
 func (t tools) readPage(ctx context.Context, _ *mcp.CallToolRequest, in ReadPageInput) (*mcp.CallToolResult, ReadPageOutput, error) {
-	doc, err := t.d.Engine.ReadPage(ctx, t.d.Fetcher.NewSession(), in.URL, in.Language)
+	doc, err := t.d.Engine().ReadPage(ctx, t.d.Fetcher.NewSession(), in.URL, in.Language)
 	if err != nil {
 		return nil, ReadPageOutput{}, err
 	}
@@ -271,11 +282,12 @@ type FindPassagesOutput struct {
 }
 
 func (t tools) findPassages(ctx context.Context, _ *mcp.CallToolRequest, in FindPassagesInput) (*mcp.CallToolResult, FindPassagesOutput, error) {
-	doc, err := t.d.Engine.ReadPage(ctx, t.d.Fetcher.NewSession(), in.URL, in.Language)
+	e := t.d.Engine()
+	doc, err := e.ReadPage(ctx, t.d.Fetcher.NewSession(), in.URL, in.Language)
 	if err != nil {
 		return nil, FindPassagesOutput{}, err
 	}
-	ranked, final, err := t.d.Engine.RankPage(ctx, doc, in.Query)
+	ranked, final, err := e.RankPage(ctx, doc, in.Query)
 	if err != nil {
 		return nil, FindPassagesOutput{}, err
 	}

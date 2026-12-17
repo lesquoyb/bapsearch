@@ -85,3 +85,129 @@
 .answer-meta {
   overflow-wrap: anywhere;
 }
+
+.app-header.admin-header {
+  display: flex;
+  justify-content: space-between;
+}
+.admin-back,
+.options .admin-entry {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 13px;
+}
+.options .admin-entry {
+  color: var(--green);
+  border-top: 1px solid var(--line);
+}
+.admin-page {
+  max-width: 760px;
+  margin: clamp(24px, 7vw, 80px) auto;
+  padding: 0 clamp(18px, 4vw, 32px);
+}
+.admin-page h1,
+.admin-form h2 {
+  font: 600 42px/1.1 'Barlow Condensed', sans-serif;
+  margin: 0;
+}
+.admin-form {
+  border-top: 1px solid var(--line);
+  margin-top: 24px;
+}
+.admin-form header {
+  padding: 20px 0;
+}
+.admin-form h2 {
+  font-size: 26px;
+}
+.admin-form p {
+  color: var(--soft);
+  margin: 6px 0 0;
+  font-size: 14px;
+}
+.admin-field {
+  display: grid;
+  gap: 6px;
+  padding: 18px 0;
+  border-top: 1px solid var(--line);
+}
+.admin-field label {
+  font-weight: 600;
+}
+.admin-field select {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+.admin-field .link {
+  justify-self: start;
+  min-height: 44px;
+  font-size: 14px;
+}
+.admin-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.admin-actions span {
+  color: var(--green);
+  font-size: 14px;
+}
+.mcp-secret {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.mcp-secret input {
+  min-width: 0;
+  flex: 1 1 260px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  font: 14px monospace;
+}
+.mcp-access button {
+  min-height: 44px;
+}
+.mcp-connection {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+.mcp-connection dt {
+  font-weight: 600;
+}
+.mcp-connection dd {
+  margin: 0 0 10px;
+  overflow-wrap: anywhere;
+}
+.mcp-notice {
+  color: var(--green);
+}
+.reranker-admin input {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+}
+.reranker-admin p {
+  overflow-wrap: anywhere;
+}
+.reranker-admin progress {
+  width: 100%;
+  accent-color: var(--green);
+}
+.reranker-button {
+  justify-self: start;
+  min-height: 44px;
+}

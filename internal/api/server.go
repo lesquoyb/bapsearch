@@ -26,10 +26,11 @@ const keepaliveEvery = 15 * time.Second
 
 // Server holds the HTTP handlers.
 type Server struct {
-	bus    *events.Bus
-	runs   *runs.Manager
-	logger *slog.Logger
-	mux    *http.ServeMux
+	bus        *events.Bus
+	runs       *runs.Manager
+	logger     *slog.Logger
+	mux        *http.ServeMux
+	adminUsers map[string]bool
 }
 
 // New creates the API server.

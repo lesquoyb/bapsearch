@@ -12,9 +12,11 @@ data_dir = "data"
 # the addresses it connects from; every other request is then refused.
 # Without users, keep the server private (localhost, Tailscale, WireGuard).
 # user_header = "Remote-User"
-# trusted_proxies = ["172.16.0.0/12"]
-# MCP clients cannot sign in through a page: they send this token
-# (Authorization: Bearer). Empty: /mcp answers this machine only.
+# trusted_proxies = ["10.0.0.7"]        # or ["dns:reverse-proxy"] for a unique name in DNS you control
+# admin_users = ["alice"]              # authenticated usernames allowed to edit instance defaults
+# reranker_router = true               # manage the configured llama.cpp reranker in router mode
+# On instances without accounts, use this token for remote MCP clients.
+# With accounts enabled, users generate their personal tokens in the UI.
 # mcp_token = ""                       # or BAPSEARCH_MCP_TOKEN; e.g. openssl rand -hex 32
 
 # Where web results come from. SearXNG needs the JSON format enabled; use

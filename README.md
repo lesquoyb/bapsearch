@@ -160,7 +160,7 @@ All commands take `-config path` (default: `$BAPSEARCH_CONFIG`, else
 | `POST /api/research` | Start the advanced mode (`{"query": "…", "model": "model-id"}`), answered like a search. `model` is optional. |
 | `GET /api/runs?after=<id>` | History, newest first (the signed-in user's own with users on); `after` is the last id of the previous page. |
 | `GET`, `POST /api/runs/{id}/feedback` | Feedback on a run: `{"target": "answer"\|"source"\|"passage"\|"open", "url", "index", "value": 1\|-1\|0, "note"}`. |
-| `/mcp` | MCP server (Streamable HTTP): tools `search` (ranked passages of the pages read, with URLs), `read_page` (a page's main content), `find_passages` (a page's passages ranked for a question), `answer` (a cited answer) and `deep_research` (the advanced mode, with progress). Needs `server.mcp_token` from another machine. |
+| `/mcp` | MCP server (Streamable HTTP): tools `search`, `read_page`, `find_passages`, `answer` and `deep_research`. See [MCP access](#use-from-claude-code-mcp) for authentication. |
 | `GET /api/runs/{id}/events` | Server-sent events of a run. Resumes after `Last-Event-ID` (or `?after=N`) without loss or duplicates; answers `204` once the run is over and fully delivered. |
 | `POST /api/runs/{id}/cancel` | Cancel a running run (`202`, or `409` if it is not running). |
 | `GET /api/image?url=` | A result's picture, relayed so that the browser contacts no other site. Raster formats only, recognised from the content (no SVG); `400` bad URL, `403` private address, `415` not a picture, `502` the site failed, `504` no answer within `read.deadline` when it is set. |
@@ -219,7 +219,11 @@ best first, or one per page read without one; `limit` asks for more.
 `search`, `answer` and `deep_research` take an optional `minutes` after
 which they stop gathering and return or answer from what was found (no bound
 by default: an MCP client has no button to stop them).
-From another machine, add `--header "Authorization: Bearer <mcp_token>"`.
+On a server with accounts, generate your token in **Options → MCP access**.
+Use the server's HTTPS URL ending in `/mcp` and add
+`--header "Authorization: Bearer <token>"`.
+On an instance without accounts, set `server.mcp_token` for remote clients.
+[Personal MCP tokens](docs/deploy.md#personal-mcp-tokens)
 
 ## Development
 

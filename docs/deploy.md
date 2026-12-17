@@ -50,8 +50,8 @@ request without it: the backend cannot be reached around the proxy. Caddy
 also removes any `Remote-*` header a client sends. Each user has their own
 history.
 
-`/mcp` skips the sign-in page (an MCP client cannot fill it in); bapsearch
-checks its bearer token instead.
+On `/mcp`, bapsearch authenticates clients using personal bearer tokens that
+users generate in their web accounts.
 
 ### Steps
 
@@ -80,9 +80,42 @@ cp .env.example .env
    Qwen3.5 GGUF conversions need
    `contrib/chat-templates/qwen3.5-thinking-switch.jinja` so that thinking can
    be switched off.
-5. **MCP** (optional): `BAPSEARCH_MCP_TOKEN=$(openssl rand -hex 32)`.
-6. Start: `docker compose up -d --build`, then check the model servers:
+5. Start: `docker compose up -d --build`, then check the model servers:
    `docker compose exec bapsearch /bapsearch check`.
+
+### Personal MCP tokens
+
+Sign in and open **Options → MCP access**, or **Menu → MCP access** on mobile.
+Generate a token and copy it when it appears. Each account can have one active
+token. Configure the client to use Streamable HTTP at
+`https://search.example.com/mcp` with the header `Authorization: Bearer <token>`.
+Searches started over MCP appear in the token owner's history.
+
+Use **Revoke token** to block new requests using that token immediately.
+Generate a new one and update the client if needed. Account-enabled deployments
+use personal tokens in place of the old `BAPSEARCH_MCP_TOKEN` value.
+
+Revoke the token when removing a user from the identity provider. From the
+Docker host, run the following command against the running stack using the
+exact username sent by the proxy.
+
+```sh
+docker compose exec bapsearch /bapsearch revoke-mcp-token alice
+```
+
+For a custom reverse proxy, forward the exact `/mcp` endpoint and preserve its
+`Authorization` header so bapsearch can validate the token. Apply the usual
+proxy sign-in to the web interface and its account API.
+
+### Updating SearXNG
+
+The stack uses the official `searxng/searxng:latest` image. To pull the current
+image and update just the SearXNG service, run this from `deploy/`.
+[SearXNG container documentation](https://docs.searxng.org/admin/installation-docker.html)
+
+```sh
+docker compose up -d --no-deps --pull always searxng
+```
 
 ### NVIDIA GPU
 
@@ -153,17 +186,40 @@ the passages.
 | Gemini | [Gemini Models API](https://ai.google.dev/api/models), filtered to models advertising `generateContent`. | `reasoning_effort` through the OpenAI-compatible API. Google maps it to a level or a token budget depending on the model. [Gemini thinking controls](https://ai.google.dev/gemini-api/docs/openai#thinking) |
 
 The model selector uses one configured provider and endpoint. The default comes
-from `[models.generator].model`, or `BAPSEARCH_GENERATOR_MODEL` when set. An
-Ollama deployment can map its `OLLAMA_MODEL` environment variable to that value.
+from `[models.generator].model` or `BAPSEARCH_GENERATOR_MODEL` when set, unless
+an administrator has saved a different default. An Ollama deployment can map
+its `OLLAMA_MODEL` environment variable to the deployment default.
 If the catalog is unavailable, you can still start a search with the default.
 Install or remove models through the provider itself.
 
-Reasoning settings still apply through the server configuration, so use values
-supported by the models offered to users. The browser currently selects a model
-only. Bapsearch discovers the selected model's context separately. A configured
-`context_tokens` override applies to the default model.
+The per-search selector picks a model. Bapsearch discovers the selected
+model's context separately. A configured `context_tokens` override applies
+to the configured model.
 If Ollama needs to load a selected model before it can report the context,
 bapsearch loads it with an empty request. The first answer can take longer.
+
+### Administration
+
+With proxy sign-in enabled, set `BAPSEARCH_ADMIN_USERS=alice,bob` in the Compose
+environment or set `admin_users = ["alice", "bob"]` under `[server]` in the
+TOML file used by bapsearch. Use the exact usernames sent by the proxy. The
+**Options → Administration** link appears for those accounts.
+
+Administrators can change the default generation model and its reasoning effort.
+Changes apply to new searches and research immediately and persist in the data
+volume. Select **Use deployment setting** to restore a value from the server
+configuration. Reasoning levels depend on the chosen model. Searches with an
+explicit alternative model use the deployment's reasoning settings for it.
+
+To manage a llama.cpp reranker from the same page, point `[models.scorer]` at
+a private llama.cpp router and set `reranker_router = true` under `[server]`
+or pass `BAPSEARCH_RERANKER_ROUTER=true` to bapsearch.
+Use a persistent llama.cpp cache and a router build with the `POST /models`
+download endpoint. In **Administration → GPU reranker**, enter a public GGUF
+reference in `owner/repository:quant` format, wait for the download, then
+activate the model. bapsearch tests the new model before using it for new
+searches or research. The active model is saved in bapsearch's data directory.
+[llama.cpp router documentation](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md#router-mode)
 
 ### Authentik or another proxy
 
@@ -171,6 +227,13 @@ Any proxy that authenticates and forwards the user in a header works: set
 `server.user_header` to that header (Authentik: `X-authentik-username`) and
 `server.trusted_proxies` to the proxy's addresses, and make sure the proxy
 strips that header from client requests.
+
+If the proxy has a stable name on a private network, you can use
+`server.trusted_proxies = ["dns:reverse-proxy"]` instead of a fixed address.
+Use a unique name in DNS you control, such as a proxy container's name on a
+shared Docker bridge network. Bapsearch resolves it when checking the
+authenticated request and requires a single matching address in the
+connection's IP family.
 
 ## Checks
 

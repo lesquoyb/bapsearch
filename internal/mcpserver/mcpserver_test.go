@@ -81,7 +81,7 @@ func setup(t *testing.T) (*mcp.ClientSession, string) {
 			return err
 		})
 	}
-	server := New(Deps{Engine: e, Fetcher: fetcher, Start: start, Bus: bus, Cancel: manager.Cancel, Sources: 3}, "test")
+	server := New(Deps{Engine: func() *engine.Engine { return e }, Fetcher: fetcher, Start: start, Bus: bus, Cancel: manager.Cancel, Sources: 3}, "test")
 
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 	ctx := context.Background()

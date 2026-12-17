@@ -34,14 +34,17 @@ import (
 
 // app is what searches, answers and researches run on.
 type app struct {
-	engine     *engine.Engine
-	fetcher    *fetch.Fetcher
-	answerer   *agent.Agent
-	researcher *research.Researcher
-	language   string
-	model      string
-	listModels func(context.Context) ([]llm.ModelOption, error)
-	variant    func(string) *app
+	engine      *engine.Engine
+	fetcher     *fetch.Fetcher
+	answerer    *agent.Agent
+	researcher  *research.Researcher
+	language    string
+	model       string
+	scorerModel string
+	base        *app
+	listModels  func(context.Context) ([]llm.ModelOption, error)
+	variant     func(string, string) *app
+	defaultApp  func() *app
 	// reformulator writes other queries when a search leaves nothing to
 	// answer from (search.reformulate = "fallback"); nil: off.
 	reformulator engine.Reformulator
@@ -107,7 +110,7 @@ func buildApp(cfg config.Config) (*app, error) {
 			Deadline: cfg.Research.Deadline.Duration,
 			Parallel: cfg.Research.Parallel,
 		})
-		a := &app{engine: e, fetcher: fetcher, answerer: answerer, researcher: researcher, language: cfg.Search.Language, model: id}
+		a := &app{engine: e, fetcher: fetcher, answerer: answerer, researcher: researcher, language: cfg.Search.Language, model: id, scorerModel: cfg.Models.Scorer.Model}
 		if cfg.Search.Reformulate == "fallback" {
 			a.reformulator = answerer
 		}
@@ -117,17 +120,24 @@ func buildApp(cfg config.Config) (*app, error) {
 	e := newEngine(generator)
 	a := newApp(cfg.Models.Generator.Model, generator, e)
 	a.listModels = generator.ListModels
-	a.variant = func(id string) *app {
+	a.variant = func(id, effort string) *app {
 		endpoint := cfg.Models.Generator
 		endpoint.Model = id
-		// A manually configured context size belongs to the default model.
-		endpoint.ContextTokens = 0
+		// A manually configured context size belongs to the configured model.
+		if id != a.model {
+			endpoint.ContextTokens = 0
+		}
+		if effort != "" {
+			setReasoningEffort(&endpoint, effort)
+		}
 		model := newGenerator(endpoint)
 		selectedEngine := e
 		if scorer == nil || refineMode == "judge" {
 			selectedEngine = newEngine(model)
 		}
-		return newApp(id, model, selectedEngine)
+		selected := newApp(id, model, selectedEngine)
+		selected.base = a
+		return selected
 	}
 	return a, nil
 }
@@ -153,19 +163,40 @@ func (a *app) models(ctx context.Context) ([]llm.ModelOption, error) {
 }
 
 func (a *app) forModel(ctx context.Context, id string) (*app, error) {
-	if id == "" || id == a.model {
-		return a, nil
+	current := a.currentDefault()
+	if id == "" || id == current.model {
+		return current, nil
 	}
+	if current.base != nil {
+		current = current.base
+	}
+	if id == current.model {
+		return current, nil
+	}
+	if err := current.checkModel(ctx, id); err != nil {
+		return nil, err
+	}
+	return current.variant(id, ""), nil
+}
+
+func (a *app) currentDefault() *app {
+	if a.defaultApp != nil {
+		return a.defaultApp()
+	}
+	return a
+}
+
+func (a *app) checkModel(ctx context.Context, id string) error {
 	models, err := a.models(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, model := range models {
 		if model.ID == id {
-			return a.variant(id), nil
+			return nil
 		}
 	}
-	return nil, llm.ErrUnknownModel
+	return llm.ErrUnknownModel
 }
 
 // searchStarter starts search runs. Each run gets its own page cache.

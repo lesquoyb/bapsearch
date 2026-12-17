@@ -25,6 +25,7 @@ import (
 	"github.com/lesquoyb/bapsearch/internal/check"
 	"github.com/lesquoyb/bapsearch/internal/config"
 	"github.com/lesquoyb/bapsearch/internal/dataset"
+	"github.com/lesquoyb/bapsearch/internal/engine"
 	"github.com/lesquoyb/bapsearch/internal/events"
 	"github.com/lesquoyb/bapsearch/internal/llm"
 	"github.com/lesquoyb/bapsearch/internal/llm/openai"
@@ -61,6 +62,8 @@ func main() {
 		err = runExportDataset(args)
 	case "health":
 		err = runHealth(args)
+	case "revoke-mcp-token":
+		err = runRevokeMCPToken(args)
 	case "version":
 		fmt.Println(version)
 	case "help", "-h", "--help":
@@ -86,6 +89,7 @@ func usage() {
   bapsearch eval engines|corpus|extract|passages|rank|results|answer [flags]   measurements on the evaluation set
   bapsearch export-dataset [-config path] [-labeled] [-o file]   training data (JSONL) from the journal and feedback
   bapsearch health [url]   exit 0 if the server answers (container health checks; default http://127.0.0.1:8080/healthz)
+  bapsearch revoke-mcp-token [-config path] <username>   revoke an account's MCP token
   bapsearch version
 
 The configuration file defaults to bapsearch.toml (or $BAPSEARCH_CONFIG).
@@ -137,6 +141,22 @@ func runTimeline(args []string) error {
 	return nil
 }
 
+func runRevokeMCPToken(args []string) error {
+	cfg, rest, err := loadConfigArgs("revoke-mcp-token", args)
+	if err != nil {
+		return err
+	}
+	if len(rest) != 1 || strings.TrimSpace(rest[0]) == "" {
+		return errors.New("usage: bapsearch revoke-mcp-token [-config path] <username>")
+	}
+	st, err := store.Open(cfg.Server.DataDir)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	return st.RevokeMCPToken(context.Background(), rest[0])
+}
+
 func serve(args []string) error {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	cfg, err := loadConfig("serve", args)
@@ -158,17 +178,50 @@ func serve(args []string) error {
 	bus := events.NewBus(st, logger)
 	manager := runs.NewManager(bus, st, logger)
 	server := api.New(bus, manager, logger)
+	var reranker *runtimeReranker
+	if cfg.Server.RerankerRouter {
+		if cfg.Rank.RefineModel(cfg.Models.Scorer) != "rerank" || !cfg.Models.Scorer.Enabled() {
+			return errors.New("server.reranker_router requires a configured reranker")
+		}
+		reranker = newRuntimeReranker(cfg)
+		model, err := reranker.restore()
+		if err != nil {
+			logger.Warn("reranker_default_load_failed", "error", err)
+		}
+		if model != "" && model != cfg.Models.Scorer.Model {
+			cfg.Models.Scorer.Model = model
+			cfg.Models.Scorer.ContextTokens = 0
+		}
+	}
 	a, err := buildApp(cfg)
 	if err != nil {
 		return err
 	}
-	searchEngine, answerer := a.engine, a.answerer
+	defaults, err := loadGenerationDefaults(cfg.Server.DataDir, cfg.Models.Generator, a)
+	if err != nil {
+		logger.Warn("generation_defaults_load_failed", "error", err)
+	}
+	a.defaultApp = defaults.currentApp
+	initial := a.currentDefault()
+	searchEngine, answerer := initial.engine, initial.answerer
 	start := a.searchStarter(manager)
 	startResearch := a.researchStarter(manager)
 	server.EnableSearch(start)
 	server.EnableResearch(startResearch)
-	server.EnableModels(a.model, a.models)
+	server.EnableModels(func() string { return a.currentDefault().model }, a.models)
+	server.EnableGenerationAdmin(api.GenerationAdmin{
+		Users: cfg.Server.AdminUsers, ConfiguredModel: a.model,
+		ConfiguredEffort: configuredReasoningEffort(cfg.Models.Generator),
+		Efforts:          defaults.efforts,
+		Current:          defaults.currentSettings,
+		Update:           defaults.update,
+	})
+	if reranker != nil {
+		server.EnableRerankerAdmin(reranker.router, func() string { return a.currentDefault().scorerModel },
+			func(ctx context.Context, model string) error { return reranker.activate(ctx, defaults, model) })
+	}
 	server.EnableHistory(st)
+	server.EnableMCPTokens(st)
 	// The pictures of the results, relayed: the browser contacts no other site.
 	server.EnableImages(a.fetcher, cfg.Read.Deadline.Duration)
 	// The web interface, embedded: everything not routed above.
@@ -176,7 +229,8 @@ func serve(args []string) error {
 	// MCP clients (Claude Code: claude mcp add --transport http bapsearch
 	// http://host:port/mcp) get the same searches, journaled like the UI's.
 	server.Mux().Handle("/mcp", mcpserver.Handler(mcpserver.New(mcpserver.Deps{
-		Engine: searchEngine, Fetcher: a.fetcher, Start: start, Research: startResearch, Bus: bus, Cancel: manager.Cancel, Conclude: manager.Conclude, Sources: cfg.Read.Sources,
+		Engine:  func() *engine.Engine { return a.currentDefault().engine },
+		Fetcher: a.fetcher, Start: start, Research: startResearch, Bus: bus, Cancel: manager.Cancel, Conclude: manager.Conclude, Sources: cfg.Read.Sources,
 	}, version)))
 
 	// Cancelling baseCtx ends every request context, which closes open SSE
@@ -208,16 +262,21 @@ func serve(args []string) error {
 		}
 		logger.Info("warmed_up", attrs...)
 	}()
-	proxies, err := api.ParsePrefixes(cfg.Server.TrustedProxies)
+	proxies, proxyNames, err := api.ParseTrustedProxies(cfg.Server.TrustedProxies)
 	if err != nil {
 		return err
 	}
-	auth := api.Auth{UserHeader: cfg.Server.UserHeader, Trusted: proxies, MCPToken: cfg.Server.MCPToken}
+	auth := api.Auth{
+		UserHeader: cfg.Server.UserHeader, Trusted: proxies, TrustedNames: proxyNames,
+		MCPToken: cfg.Server.MCPToken, MCPAccounts: st.LookupMCPToken,
+	}
 	if auth.UserHeader == "" {
 		logger.Warn("no_users", "hint", "every request to "+cfg.Server.Addr+" is served: keep it private (localhost, Tailscale, WireGuard) or set server.user_header behind an authenticating proxy")
-	}
-	if auth.MCPToken == "" {
-		logger.Info("mcp_local_only", "hint", "set server.mcp_token to reach /mcp from another machine")
+		if auth.MCPToken == "" {
+			logger.Info("mcp_local_only", "hint", "set server.mcp_token to reach /mcp from another machine")
+		}
+	} else if auth.MCPToken != "" {
+		logger.Warn("mcp_shared_token_ignored", "hint", "with proxy sign-in users create their own MCP token in the interface")
 	}
 	httpServer := &http.Server{
 		Addr:              cfg.Server.Addr,

@@ -6,9 +6,8 @@
 }
 
 {$BAPSEARCH_DOMAIN} {
-	# MCP clients cannot sign in through a page: bapsearch checks their
-	# bearer token itself (server.mcp_token).
-	route /mcp* {
+	# Bapsearch validates each account's personal MCP token.
+	route /mcp {
 		request_header -Remote-User
 		reverse_proxy bapsearch:8080
 	}

@@ -55,7 +55,7 @@ services:
     restart: unless-stopped
     # No ports: reached through Caddy only.
     environment:
-      BAPSEARCH_MCP_TOKEN: ${BAPSEARCH_MCP_TOKEN:-}
+      BAPSEARCH_ADMIN_USERS: ${BAPSEARCH_ADMIN_USERS:-}
       # Only for a hosted generator (provider anthropic or gemini).
       BAPSEARCH_GENERATOR_API_KEY: ${BAPSEARCH_GENERATOR_API_KEY:-}
     volumes:
@@ -65,7 +65,7 @@ services:
     depends_on: [searxng, generator, reranker]
 
   searxng:
-    image: searxng/searxng:2026.12.3-44427d4a8
+    image: searxng/searxng:latest
     restart: unless-stopped
     environment:
       SEARXNG_SECRET: ${SEARXNG_SECRET:?set SEARXNG_SECRET in .env}

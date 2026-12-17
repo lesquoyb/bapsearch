@@ -74,6 +74,43 @@ func TestEventsSurviveCloseAndReopen(t *testing.T) {
 	}
 }
 
+func TestMCPTokenStorageAddedToExistingDatabase(t *testing.T) {
+	s, dir := openTemp(t)
+	ctx := context.Background()
+	if err := s.CreateRun(ctx, newRun("existing-run")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.Exec("DROP TABLE mcp_tokens")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if _, err := reopened.GetRun(ctx, "existing-run"); err != nil {
+		t.Fatal(err)
+	}
+	token, _, err := reopened.CreateMCPToken(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var digest []byte
+	if err := reopened.Read().QueryRow("SELECT digest FROM mcp_tokens WHERE username = 'alice'").Scan(&digest); err != nil {
+		t.Fatal(err)
+	}
+	if len(digest) != 32 || string(digest) == token {
+		t.Fatal("SQLite should hold only the token digest")
+	}
+}
+
 // A database from another schema version, or a foreign SQLite file, is
 // refused with an actionable message instead of being misread.
 func TestForeignSchemaIsRefused(t *testing.T) {
